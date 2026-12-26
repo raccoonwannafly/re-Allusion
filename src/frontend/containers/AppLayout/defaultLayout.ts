@@ -8,6 +8,8 @@ import { BASE_PANEL_ID, PanelIds, type PanelId } from './panelIds';
 import type { DockSplitNode, DockTabGroupNode, LayoutDTO, PanelState } from './types';
 
 export const LEFT_PANELS_SPLIT_ID = 'split-left-panels';
+/** Stable id of the collapsible right-side section holding File Metadata. */
+export const INSPECTOR_SPLIT_ID = 'split-inspector';
 /**
  * Stable root split id. Every layout mode keeps the base content leaf inside a
  * split with this id so a mode switch reuses the same content pane instead of
@@ -44,13 +46,7 @@ function leafNode(panelId: PanelId): DockTabGroupNode {
 }
 
 /** Panels that share the collapsible right-side section in the default layouts. */
-const RIGHT_PANEL_IDS: readonly PanelId[] = [
-  'inspector',
-  'tag-summary',
-  'file-tags-editor',
-  'file-extra-properties-editor',
-  'file-info',
-];
+const RIGHT_PANEL_IDS: readonly PanelId[] = ['inspector'];
 
 /**
  * Snapshot used by the all-closed mode: only the base content panel stays open,
@@ -94,10 +90,10 @@ function createDefaultPanelState(openPanelIds: readonly PanelId[]): Record<Panel
 function createRightPanelsSplit(): DockSplitNode {
   return {
     kind: 'split',
-    id: 'split-inspector',
+    id: INSPECTOR_SPLIT_ID,
     axis: 'vertical',
     children: RIGHT_PANEL_IDS.map(leafNode),
-    sizes: [0.3, 0.2, 0.15, 0.15, 0.2],
+    sizes: [1],
     hidden: true,
   };
 }

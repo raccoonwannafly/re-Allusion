@@ -6,22 +6,15 @@
  * layout migration. `content` is the base panel: it keeps the gallery mounted and
  * cannot be floated, closed, hidden, tabbed or removed from the dock tree.
  *
- * `FileEditorsPanel` is only a wrapper that switches between the three real file
- * editor surfaces below; those surfaces are the registered dock panels.
+ * `inspector` is the single File Metadata panel (Windows Properties > Details
+ * mirror). Its id predates that design and is kept so persisted layouts and
+ * the inspector toggle keep working; the old Tag Summary / File Tags Editor /
+ * Extra File Properties Editor / File Info panel ids were removed and are
+ * pruned from persisted layouts on load.
  */
 import type { IconSet } from 'widgets/icons';
 
-export const PanelIds = [
-  'content',
-  'locations',
-  'tags',
-  'saved-searches',
-  'inspector',
-  'file-tags-editor',
-  'file-extra-properties-editor',
-  'file-info',
-  'tag-summary',
-] as const;
+export const PanelIds = ['content', 'locations', 'tags', 'saved-searches', 'inspector'] as const;
 
 export type PanelId = (typeof PanelIds)[number];
 
@@ -57,22 +50,6 @@ export const PANEL_CAPABILITIES: Readonly<Record<PanelId, PanelCapabilities>> = 
   tags: { isBase: false, canFloat: true, canClose: true, canHide: true, canTab: true },
   'saved-searches': { isBase: false, canFloat: true, canClose: true, canHide: true, canTab: true },
   inspector: { isBase: false, canFloat: true, canClose: true, canHide: true, canTab: true },
-  'file-tags-editor': {
-    isBase: false,
-    canFloat: true,
-    canClose: true,
-    canHide: true,
-    canTab: true,
-  },
-  'file-extra-properties-editor': {
-    isBase: false,
-    canFloat: true,
-    canClose: true,
-    canHide: true,
-    canTab: true,
-  },
-  'file-info': { isBase: false, canFloat: true, canClose: true, canHide: true, canTab: true },
-  'tag-summary': { isBase: false, canFloat: true, canClose: true, canHide: true, canTab: true },
 };
 
 /** Display metadata for menus, tooltips and toolbar labels. */
@@ -82,11 +59,7 @@ export const PANEL_METADATA: Readonly<Record<PanelId, PanelMetadata>> = {
   locations:                      { title: 'Locations',                    icon: 'FOLDER_CLOSE' },
   tags:                           { title: 'Tags',                         icon: 'TAG_TREE' },
   'saved-searches':               { title: 'Saved Searches',               icon: 'SEARCH' },
-  inspector:                      { title: 'Inspector',                    icon: 'INFO' },
-  'file-tags-editor':             { title: 'File Tags Editor',             icon: 'TAG_LINE' },
-  'file-extra-properties-editor': { title: 'Extra File Properties Editor', icon: 'META_INFO' },
-  'file-info':                    { title: 'File Info',                    icon: 'META_INFO_2' },
-  'tag-summary':                  { title: 'Tag Summary',                  icon: 'TAG_GROUP' },
+  inspector:                      { title: 'File Metadata',                icon: 'META_INFO' },
 };
 
 export function isBasePanel(panelId: PanelId): boolean {

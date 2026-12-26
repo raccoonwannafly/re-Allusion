@@ -232,15 +232,14 @@ const PAGE_DATA: () => IPageData[] = () => [
               The main window is a flexible workspace built from panels around the Content area,
               where your images are shown. The Content area is always present and cannot be closed,
               hidden, collapsed, or moved into another window. Every other panel (Locations, Tags,
-              Saved Searches, Inspector, Tag Summary, File Tags Editor, Extra File Properties Editor
-              and File Info) can be shown when needed, moved around, grouped into tabs, collapsed,
-              or opened in its own floating window.
+              Saved Searches and File Metadata) can be shown when needed, moved around, grouped into
+              tabs, collapsed, or opened in its own floating window.
             </p>
             <p>
               In the default arrangement, Locations, Tags and Saved Searches are on the left side of
-              the window, and the Content area is in the center. Inspector, Tag Summary, File Tags
-              Editor, Extra File Properties Editor and File Info share one collapsible section on
-              the right that starts hidden; restore it with the Inspector button or shortcut.
+              the window, and the Content area is in the center. The File Metadata panel sits in one
+              collapsible section on the right that starts hidden; restore it with the File Metadata
+              button or shortcut.
             </p>
             <p>
               Allusion remembers your layout between sessions, including panel positions and sizes,
@@ -264,9 +263,9 @@ const PAGE_DATA: () => IPageData[] = () => [
             </p>
             <p>
               You can also close a panel with the close (X) button in its tab bar. When you reopen
-              it, it returns to where it was closed. While the Inspector is docked in its own
+              it, it returns to where it was closed. While File Metadata is docked in its own
               section, its toolbar button and shortcut (<code>2</code>) hide and restore that
-              section instead of closing the panel; when the Inspector is floating, the same
+              section instead of closing the panel; when File Metadata is floating, the same
               controls open and close its window.
             </p>
             <p>
@@ -345,9 +344,9 @@ const PAGE_DATA: () => IPageData[] = () => [
               in addition to collapsing its individual panels. The Content area cannot be collapsed.
             </p>
             <p>
-              The Inspector toolbar button and shortcut (<code>2</code>) hide or restore the docked
-              section containing the Inspector when it is in its own split beside the Content area.
-              If that split also contains the Content area (or is the root split), the button falls
+              The File Metadata toolbar button and shortcut (<code>2</code>) hide or restore the
+              docked section containing it when it is in its own split beside the Content area. If
+              that split also contains the Content area (or is the root split), the button falls
               back to closing the panel. The close (X) button on the panel tab always closes the
               panel normally. While the section is hidden, the toolbar buttons of the panels inside
               it appear unchecked; clicking one of those buttons restores the section to reveal that
@@ -442,21 +441,21 @@ const PAGE_DATA: () => IPageData[] = () => [
                 restore the previous layout.
               </li>
               <li>
-                <code>2</code>: Show the Inspector panel, or collapse and expand its docked section;
-                when the Inspector is floating, open or close its window.
+                <code>2</code>: Show the File Metadata panel, or collapse and expand its docked
+                section; when it is floating, open or close its window.
               </li>
               <li>
-                <code>3</code>: Open the File Tags Editor and focus the tag input; press again while
-                typing in the tag input to close it.
+                <code>3</code>: Open the File Metadata panel and focus the Tags input; press again
+                while typing in the Tags input to close it.
               </li>
               <li>
                 <code>4</code>: Open the properties editor for the selected tag.
               </li>
               <li>
-                <code>5</code>: Show or hide the Extra File Properties Editor panel.
+                <code>5</code>: Show or hide the File Metadata panel.
               </li>
               <li>
-                <code>6</code>: Show or hide the File Info panel.
+                <code>6</code>: Show or hide the File Metadata panel.
               </li>
               <li>
                 <code>7</code>: Open the Tag Palettes manager.
@@ -680,12 +679,12 @@ const PAGE_DATA: () => IPageData[] = () => [
                 image or a selection of multiple images.
               </li>
               <li>
-                <strong>The Tag Editor:</strong> Select one or more images, press <code>3</code> to
-                open the Tag Editor, and assign or remove tags from the list.
+                <strong>The Tags field:</strong> Select one or more images, press <code>3</code> to
+                open File Metadata, and assign or remove tags in the Tags field.
               </li>
               <li>
-                <strong>The Tag Summary Panel:</strong> Add tags directly to the focused file's tag
-                list in the Tag Summary panel.
+                <strong>Tag chips:</strong> The Tags field in File Metadata shows the selected
+                files' tags as chips; click the x on a chip to remove that tag.
               </li>
               <li>
                 <strong>Tagging Locations:</strong> Right-click a location folder and choose{' '}
@@ -908,33 +907,28 @@ const PAGE_DATA: () => IPageData[] = () => [
         content: (
           <>
             <p>
-              You can define extra properties and add values to files using the Extra File
-              Properties Editor panel (shortcut key 5). Extra properties allow you to store
-              additional information alongside your files and potentially use it to curate and
-              organize your library even further.
+              The standard fields (Title, Subject, Rating, Comments, Authors, Date taken, Program
+              name, Date acquired, Copyright) are edited in the File Metadata panel and sync with
+              the file metadata Windows Explorer shows. Custom extra properties still sync with the
+              file and can be used for search and sorting, but have no panel editor.
             </p>
             <p>
-              To create a new extra property definition, go to the Extra File Properties Editor and
-              click the "+" plus icon button. Then enter a name for the new property and select one
-              of the available creation options: currently, you can define properties of type number
-              or text.
+              To create a new custom extra property definition, use the Extra Property Selector (for
+              example from advanced search) and choose one of the available creation options:
+              currently, you can define properties of type number or text.
             </p>
             <p>
-              To add an extra property to a file or multiple files, first select the files you want
-              to edit. Then, go to the Extra File Properties Editor and click the "+" button to open
-              the Extra Property Selector. You can search for a specific property using the text
-              input and/or select the one you want to add.
+              Standard field values are edited directly in the File Metadata panel; with multiple
+              files selected, a field shows "Mixed values" when the files disagree and editing it
+              applies to all of them after confirmation.
             </p>
             <p>
-              To edit the value of an extra property for a file or group of selected files, use the
-              Extra File Properties Editor. Number-type properties support positive decimal numbers.
-              For text-type properties, double-click the value or click the pencil icon to edit:
-              press Enter to create a new line and Ctrl/Cmd+Enter to save. Text values render as
-              Markdown in the editor.
+              Rating is edited with the star picker in File Metadata; clicking the current rating
+              again clears it. Clearing a text field clears that field in the file too.
             </p>
             <p>
-              To rename, remove from a file, or delete an extra property definition, right-click the
-              property in the Extra File Properties Editor or in the Extra Property Selector.
+              To rename or delete a custom extra property definition, right-click the property in
+              the Extra Property Selector.
             </p>
             <p>
               You can sort your files by extra property values using the "Sort by" option in the
@@ -1046,18 +1040,18 @@ const PAGE_DATA: () => IPageData[] = () => [
         content: (
           <>
             <p>
-              The Inspector shows intrinsic details of the focused file: filename, type or
-              extension, dimensions, size and dates, plus its file path with an action to open it in
-              the file explorer. Outside the full-size slide view it also shows a thumbnail preview.
-              You can open or close it at any time with the Inspector shortcut (<code>2</code>) or
-              the information button in the toolbar. Like every panel other than the Content area,
-              the Inspector can be moved, tabbed, collapsed, floated, or closed; see the "Interface
-              and Panels" page.
+              The File Metadata panel mirrors Windows Explorer Properties &gt; Details: Title,
+              Subject, Rating, Tags and Comments under Description, and Authors, Date taken, Program
+              name, Date acquired and Copyright under Origin. Edits are written to the file itself,
+              and changes made in Windows or by other tools show up here. A collapsed File info
+              section at the bottom shows filename, dimensions and size. Open or close the panel
+              with the shortcut (<code>2</code>) or the toolbar button; like every panel other than
+              the Content area, it can be moved, tabbed, collapsed, floated, or closed; see the
+              "Interface and Panels" page.
             </p>
             <p>
-              EXIF metadata and the Markdown image description are available in the File Info panel
-              (shortcut <code>6</code>). Tags are managed in the Tag Summary panel or the Tag
-              Editor, and extra properties in the Extra File Properties Editor.
+              Source URL and custom extra properties keep syncing with the file in the background;
+              they have no row in Windows Explorer, so they are not shown in the panel.
             </p>
           </>
         ),

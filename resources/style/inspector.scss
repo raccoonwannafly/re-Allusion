@@ -22,7 +22,7 @@
       // so that the tags section remains visible when inspector is very small in height: inspector should overflow with a scrollbar
       min-height: 6rem;
     }
-    */        
+    */
   }
 
   .thumbnail-resize-wrapper {
@@ -32,14 +32,14 @@
     aspect-ratio: 1 / 1;
     align-items: center;
     justify-content: center;
-    overflow: hidden; 
+    overflow: hidden;
 
     > * {
       flex: 1;
       min-width: 0;
       min-height: 0;
-      
-      object-fit: contain; 
+
+      object-fit: contain;
       height: 100%;
       width: 100%;
     }
@@ -121,7 +121,7 @@
     width: calc(100% + 0.75rem);
     padding-inline: 0.75rem;
     margin-inline: -0.75rem;
-    
+
     #exif-viewer-menu,
     .btn-minimal {
       background-color: var(--shade1);
@@ -129,13 +129,12 @@
       border-radius: 0%;
     }
 
-
     .btn-minimal {
       padding-inline: 2rem;
     }
 
     &.is-default {
-      button:first-child { 
+      button:first-child {
         background-color: var(--background-color);
       }
     }
@@ -255,7 +254,8 @@ table#file-info {
     user-select: text;
     margin-block: 2px;
 
-    input, textarea {
+    input,
+    textarea {
       color: var(--text-color);
       margin-top: 2px;
       margin-bottom: 2px;
@@ -267,5 +267,113 @@ table#file-info {
     textarea {
       resize: vertical;
     }
+  }
+}
+// File Metadata panel: literal Windows Properties > Details mirror
+.file-metadata-panel {
+  overflow-y: auto;
+
+  .file-metadata-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+    padding: 0.5rem 0.5rem 0.25rem;
+
+    h2 {
+      margin: 0;
+    }
+  }
+
+  .file-metadata-sync-state {
+    color: var(--text-color-muted);
+    font-size: smaller;
+    white-space: nowrap;
+
+    &.is-unsynced {
+      color: var(--text-color-strong);
+    }
+  }
+
+  .file-metadata-empty,
+  .file-metadata-selection {
+    color: var(--text-color-muted);
+    font-style: italic;
+    margin: 0.25rem 0.5rem;
+  }
+
+  section {
+    padding: 0.25rem 0.5rem;
+
+    h3 {
+      margin: 0.5rem 0 0.25rem;
+      color: var(--text-color-strong);
+    }
+  }
+
+  .file-metadata-grid {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    align-items: start;
+    column-gap: 0.75rem;
+    row-gap: 0.35rem;
+  }
+
+  .file-metadata-row {
+    display: contents;
+  }
+
+  .file-metadata-label {
+    color: var(--text-color-muted);
+    text-align: end;
+    white-space: nowrap;
+    line-height: 1.5625rem;
+    padding-top: 0.1rem;
+  }
+
+  .file-metadata-grid input,
+  .file-metadata-grid textarea {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .file-metadata-grid textarea {
+    resize: vertical;
+  }
+
+  .file-metadata-rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1rem;
+    line-height: 1.5625rem;
+
+    button {
+      padding: 0 0.1rem;
+      border: 0;
+      background: transparent;
+      color: var(--text-color-muted);
+      font-size: 1.1rem;
+      cursor: pointer;
+
+      &.is-filled {
+        color: var(--text-color-strong);
+      }
+
+      &:hover {
+        color: var(--text-color-strong);
+      }
+    }
+
+    .file-metadata-mixed {
+      color: var(--text-color-muted);
+      font-style: italic;
+      margin-left: 0.35rem;
+    }
+  }
+
+  .file-metadata-tags {
+    min-width: 0;
   }
 }

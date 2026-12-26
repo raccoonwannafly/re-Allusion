@@ -39,16 +39,23 @@ describe('toolbar item order', () => {
       'content-filters',
       'separator-2',
     ]);
-    expect(DEFAULT_TOOLBAR_ORDER.slice(9, 12)).toEqual([
-      'panel-file-info',
+    expect(DEFAULT_TOOLBAR_ORDER.slice(5, 8)).toEqual([
+      'panel-saved-searches',
       'separator-3',
       'selection',
     ]);
   });
 
-  test('Tag Summary follows the File Tags Editor button by default', () => {
-    const fileTagsIndex = DEFAULT_TOOLBAR_ORDER.indexOf('panel-file-tags');
-    expect(DEFAULT_TOOLBAR_ORDER[fileTagsIndex + 1]).toBe('panel-tag-summary');
+  test('removed right-side panel buttons are not in the default order', () => {
+    for (const removed of [
+      'panel-file-tags',
+      'panel-tag-summary',
+      'panel-extra-properties',
+      'panel-file-info',
+    ]) {
+      expect(DEFAULT_TOOLBAR_ORDER).not.toContain(removed);
+      expect(TOOLBAR_ITEM_IDS).not.toContain(removed);
+    }
   });
 
   test('stored separators retain their order and removed defaults stay removed', () => {
@@ -84,10 +91,6 @@ describe('toolbar item order', () => {
       'panel-tags': 'tags',
       'panel-saved-searches': 'saved-searches',
       'panel-inspector': 'inspector',
-      'panel-file-tags': 'file-tags-editor',
-      'panel-extra-properties': 'file-extra-properties-editor',
-      'panel-file-info': 'file-info',
-      'panel-tag-summary': 'tag-summary',
     });
     const panelItemIds = TOOLBAR_ITEM_IDS.filter((id) => id.startsWith('panel-'));
     expect(Object.keys(PANEL_TOGGLE_TOOLBAR_ITEMS).sort()).toEqual([...panelItemIds].sort());
@@ -95,12 +98,8 @@ describe('toolbar item order', () => {
 
   test('panel-backed labels follow the panel catalog titles', () => {
     expect(TOOLBAR_ITEM_LABELS['panel-locations']).toBe(PANEL_METADATA.locations.title);
-    expect(TOOLBAR_ITEM_LABELS['panel-extra-properties']).toBe(
-      PANEL_METADATA['file-extra-properties-editor'].title,
-    );
-    expect(TOOLBAR_ITEM_LABELS['panel-file-info']).toBe(PANEL_METADATA['file-info'].title);
     expect(TOOLBAR_ITEM_LABELS['panel-inspector']).toBe(PANEL_METADATA.inspector.title);
-    expect(TOOLBAR_ITEM_LABELS['panel-tag-summary']).toBe(PANEL_METADATA['tag-summary'].title);
+    expect(PANEL_METADATA.inspector.title).toBe('File Metadata');
   });
 });
 

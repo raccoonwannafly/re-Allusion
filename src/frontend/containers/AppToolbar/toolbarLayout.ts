@@ -16,10 +16,6 @@ export const TOOLBAR_ITEM_IDS = [
   'panel-locations',
   'panel-tags',
   'panel-saved-searches',
-  'panel-file-tags',
-  'panel-tag-summary',
-  'panel-extra-properties',
-  'panel-file-info',
   'panel-inspector',
   'selection',
   'searchbar',
@@ -45,10 +41,6 @@ export const DEFAULT_TOOLBAR_ORDER: readonly ToolbarOrderItemId[] = [
   'panel-locations',
   'panel-tags',
   'panel-saved-searches',
-  'panel-file-tags',
-  'panel-tag-summary',
-  'panel-extra-properties',
-  'panel-file-info',
   'separator-3',
   'selection',
   'searchbar',
@@ -88,10 +80,6 @@ export const PANEL_TOGGLE_TOOLBAR_ITEMS: Record<PanelToggleToolbarItemId, PanelI
   'panel-tags': 'tags',
   'panel-saved-searches': 'saved-searches',
   'panel-inspector': 'inspector',
-  'panel-file-tags': 'file-tags-editor',
-  'panel-extra-properties': 'file-extra-properties-editor',
-  'panel-file-info': 'file-info',
-  'panel-tag-summary': 'tag-summary',
 };
 
 export function isPanelToggleToolbarItemId(id: ToolbarItemId): id is PanelToggleToolbarItemId {
@@ -114,11 +102,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   'panel-locations': PANEL_METADATA.locations.title,
   'panel-tags': PANEL_METADATA.tags.title,
   'panel-saved-searches': PANEL_METADATA['saved-searches'].title,
-  'panel-file-tags': PANEL_METADATA['file-tags-editor'].title,
-  'panel-extra-properties': PANEL_METADATA['file-extra-properties-editor'].title,
-  'panel-file-info': PANEL_METADATA['file-info'].title,
   'panel-inspector': PANEL_METADATA.inspector.title,
-  'panel-tag-summary': PANEL_METADATA['tag-summary'].title,
 };
 
 export function createDefaultToolbarVisibility(): ToolbarItemVisibility {

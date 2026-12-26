@@ -205,6 +205,60 @@ describe('layout payload parsing', () => {
     });
   });
 
+  test('prunes removed right-side panels from a persisted layout instead of falling back', () => {
+    const leaf = (panelId: string) => ({
+      kind: 'tab-group',
+      id: `leaf-${panelId}`,
+      tabs: [panelId],
+      activeTabId: panelId,
+    });
+    const result = parsePersistedLayout(
+      layout({
+        root: {
+          kind: 'split',
+          id: 'split-main',
+          axis: 'horizontal',
+          children: [
+            contentRoot(),
+            {
+              kind: 'split',
+              id: 'split-inspector',
+              axis: 'vertical',
+              children: [
+                leaf('inspector'),
+                leaf('tag-summary'),
+                leaf('file-tags-editor'),
+                leaf('file-extra-properties-editor'),
+                leaf('file-info'),
+              ],
+              sizes: [0.3, 0.2, 0.15, 0.15, 0.2],
+              hidden: true,
+            },
+          ],
+          sizes: [0.8, 0.2],
+        },
+        floatingPanels: [
+          {
+            id: 'float-1',
+            panelIds: ['inspector', 'file-info'],
+            activePanelId: 'file-info',
+            bounds: { x: 0, y: 0, width: 320, height: 240 },
+          },
+        ],
+        focusedPanelId: 'file-info',
+      }),
+    );
+
+    expect(result.usedFallback).toBe(false);
+    // The right split collapses to the surviving File Metadata panel.
+    expect(JSON.stringify(result.layout.root)).not.toContain('tag-summary');
+    expect(JSON.stringify(result.layout.root)).not.toContain('file-info');
+    expect(JSON.stringify(result.layout.root)).toContain('inspector');
+    expect(result.layout.floatingPanels[0].panelIds).toEqual(['inspector']);
+    expect(result.layout.floatingPanels[0].activePanelId).toBe('inspector');
+    expect(result.layout.focusedPanelId).toBe('content');
+  });
+
   test('defaults an invalid focused panel to the base content panel', () => {
     const result = parsePersistedLayout(layout({ focusedPanelId: 'unknown' }));
 

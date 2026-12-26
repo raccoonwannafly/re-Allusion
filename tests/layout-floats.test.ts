@@ -94,9 +94,9 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
   it('focus raises the float to the restore order and focuses its active panel', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
+    store.openPanel('saved-searches');
     store.undockPanel('inspector', UNDOCK_BOUNDS);
-    store.undockPanel('file-info', UNDOCK_BOUNDS);
+    store.undockPanel('saved-searches', UNDOCK_BOUNDS);
     const [first, second] = store.floatingPanels;
 
     store.focusFloatingPanel(first.id);
@@ -107,19 +107,19 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
   it('activates and closes tabs inside a float', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.openPanel('saved-searches');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.undockTabGroup(groupIdOf(store, 'inspector'), UNDOCK_BOUNDS);
     const floatId = store.floatingPanels[0].id;
-    expect(store.floatingPanels[0].panelIds).toEqual(['inspector', 'file-info']);
+    expect(store.floatingPanels[0].panelIds).toEqual(['inspector', 'saved-searches']);
 
-    store.activateFloatingTab(floatId, 'file-info');
-    expect(store.floatingPanels[0].activePanelId).toBe('file-info');
-    expect(store.focusedPanelId).toBe('file-info');
+    store.activateFloatingTab(floatId, 'saved-searches');
+    expect(store.floatingPanels[0].activePanelId).toBe('saved-searches');
+    expect(store.focusedPanelId).toBe('saved-searches');
 
-    store.closeFloatingTab(floatId, 'file-info');
+    store.closeFloatingTab(floatId, 'saved-searches');
     expect(store.floatingPanels[0].panelIds).toEqual(['inspector']);
-    expect(store.isPanelOpen('file-info')).toBe(false);
+    expect(store.isPanelOpen('saved-searches')).toBe(false);
 
     store.closeFloatingTab(floatId, 'inspector');
     expect(store.floatingPanels).toHaveLength(0);
@@ -129,15 +129,15 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
   it('docks a float back into the tree as one tab group and clears the record', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.openPanel('saved-searches');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.undockTabGroup(groupIdOf(store, 'inspector'), UNDOCK_BOUNDS);
     const floatId = store.floatingPanels[0].id;
 
     store.dockFloatingGroup(floatId, BASE_PANEL_ID, 'split-right');
     expect(store.floatingPanels).toHaveLength(0);
     expect(store.isPanelOpen('inspector')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelOpen('saved-searches')).toBe(true);
 
     // Both panels returned into the tree as one group beside the content leaf.
     const groups: DockNode[] = [];
@@ -154,10 +154,10 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
     if (group.kind !== 'tab-group') {
       throw new Error('expected the float to dock as one tab group');
     }
-    expect(group.tabs).toEqual(['inspector', 'file-info']);
+    expect(group.tabs).toEqual(['inspector', 'saved-searches']);
     // Focus follows the float's active tab, which stayed active through the
     // undock/dock round trip.
-    expect(store.focusedPanelId).toBe('file-info');
+    expect(store.focusedPanelId).toBe('saved-searches');
   });
 
   it('removes a float when its window closes outside the store', () => {
@@ -191,8 +191,8 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
   it('restores a float as docked panels when its window cannot open', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.openPanel('saved-searches');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.undockTabGroup(groupIdOf(store, 'inspector'), UNDOCK_BOUNDS);
     const floatId = store.floatingPanels[0].id;
 
@@ -200,7 +200,7 @@ describe('LayoutStore floating panels (desktop coordinates)', () => {
 
     expect(store.floatingPanels).toHaveLength(0);
     expect(store.isPanelOpen('inspector')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelOpen('saved-searches')).toBe(true);
     expect(groupIdOf(store, 'inspector')).not.toBe('');
     expect(store.panelStates.get('inspector')?.lastPlacement?.mode).not.toBe('float');
   });
@@ -248,7 +248,7 @@ function floatOf(store: LayoutStore, panelId: PanelId): FloatingPanelState {
 }
 
 /**
- * Two floating tab groups: `inspector` + `file-info` and `locations` + `tags`,
+ * Two floating tab groups: `inspector` + `saved-searches` and `locations` + `tags`,
  * the shapes a float tab transfer/merge/split starts from.
  */
 function createTwoFloats(): {
@@ -257,10 +257,10 @@ function createTwoFloats(): {
   locationsFloatId: string;
 } {
   const store = createStore();
-  for (const panelId of ['inspector', 'file-info', 'locations', 'tags'] as const) {
+  for (const panelId of ['inspector', 'saved-searches', 'locations', 'tags'] as const) {
     store.openPanel(panelId);
   }
-  store.dockPanel('file-info', 'inspector', 'tab');
+  store.dockPanel('saved-searches', 'inspector', 'tab');
   store.dockPanel('tags', 'locations', 'tab');
   store.undockTabGroup(groupIdOf(store, 'inspector'), UNDOCK_BOUNDS);
   store.undockTabGroup(groupIdOf(store, 'locations'), UNDOCK_BOUNDS);
@@ -278,8 +278,8 @@ describe('LayoutStore float tab transfer, merge and split', () => {
     store.transferFloatingTab(inspectorFloatId, 'inspector', locationsFloatId, 1);
 
     const source = store.floatingPanels.find((record) => record.id === inspectorFloatId);
-    expect(source?.panelIds).toEqual(['file-info']);
-    expect(source?.activePanelId).toBe('file-info');
+    expect(source?.panelIds).toEqual(['saved-searches']);
+    expect(source?.activePanelId).toBe('saved-searches');
     const target = store.floatingPanels.find((record) => record.id === locationsFloatId);
     expect(target?.panelIds).toEqual(['locations', 'inspector', 'tags']);
     expect(target?.activePanelId).toBe('inspector');
@@ -292,7 +292,7 @@ describe('LayoutStore float tab transfer, merge and split', () => {
     const { store, inspectorFloatId, locationsFloatId } = createTwoFloats();
 
     store.transferFloatingTab(inspectorFloatId, 'inspector', locationsFloatId);
-    store.transferFloatingTab(inspectorFloatId, 'file-info', locationsFloatId);
+    store.transferFloatingTab(inspectorFloatId, 'saved-searches', locationsFloatId);
 
     expect(store.floatingPanels).toHaveLength(1);
     expect(store.floatingPanels[0].id).toBe(locationsFloatId);
@@ -300,7 +300,7 @@ describe('LayoutStore float tab transfer, merge and split', () => {
       'locations',
       'tags',
       'inspector',
-      'file-info',
+      'saved-searches',
     ]);
   });
 
@@ -315,7 +315,7 @@ describe('LayoutStore float tab transfer, merge and split', () => {
       'locations',
       'tags',
       'inspector',
-      'file-info',
+      'saved-searches',
     ]);
     expect(store.floatingPanels[0].activePanelId).toBe('inspector');
     expect(store.focusedPanelId).toBe('inspector');
@@ -323,9 +323,9 @@ describe('LayoutStore float tab transfer, merge and split', () => {
 
   it('splits one tab out of a multi-tab float at the drop bounds', () => {
     const { store, inspectorFloatId } = createTwoFloats();
-    store.activateFloatingTab(inspectorFloatId, 'file-info');
+    store.activateFloatingTab(inspectorFloatId, 'saved-searches');
 
-    store.splitFloatingTab(inspectorFloatId, 'file-info', {
+    store.splitFloatingTab(inspectorFloatId, 'saved-searches', {
       x: 1200,
       y: 500,
       width: 300,
@@ -334,10 +334,10 @@ describe('LayoutStore float tab transfer, merge and split', () => {
 
     expect(floatOf(store, 'inspector').panelIds).toEqual(['inspector']);
     expect(floatOf(store, 'inspector').activePanelId).toBe('inspector');
-    const split = floatOf(store, 'file-info');
-    expect(split.panelIds).toEqual(['file-info']);
+    const split = floatOf(store, 'saved-searches');
+    expect(split.panelIds).toEqual(['saved-searches']);
     expect(split.bounds).toEqual({ x: 1200, y: 500, width: 300, height: 260 });
-    expect(store.focusedPanelId).toBe('file-info');
+    expect(store.focusedPanelId).toBe('saved-searches');
   });
 
   it('leaves a single-tab float alone when its tab is dropped on the desktop', () => {
@@ -361,11 +361,11 @@ describe('LayoutStore float tab transfer, merge and split', () => {
 
     const groupStore = createStore();
     groupStore.openPanel('inspector');
-    groupStore.openPanel('file-info');
-    groupStore.dockPanel('file-info', 'inspector', 'tab');
+    groupStore.openPanel('saved-searches');
+    groupStore.dockPanel('saved-searches', 'inspector', 'tab');
     groupStore.undockTabGroup(groupIdOf(groupStore, 'inspector'), UNDOCK_BOUNDS, 'drag-2');
     expect(groupStore.floatingPanels[0].id).toBe('drag-2');
-    expect(groupStore.floatingPanels[0].panelIds).toEqual(['inspector', 'file-info']);
+    expect(groupStore.floatingPanels[0].panelIds).toEqual(['inspector', 'saved-searches']);
   });
 });
 
@@ -395,19 +395,19 @@ describe('LayoutStore float restore on close/open', () => {
   it('rejoins the open float when a tab closed from it is reopened', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.openPanel('saved-searches');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.undockTabGroup(groupIdOf(store, 'inspector'), UNDOCK_BOUNDS);
     const floatId = store.floatingPanels[0].id;
 
     store.closePanel('inspector');
-    expect(store.floatingPanels[0].panelIds).toEqual(['file-info']);
+    expect(store.floatingPanels[0].panelIds).toEqual(['saved-searches']);
     expect(store.isPanelOpen('inspector')).toBe(false);
 
     store.openPanel('inspector');
     expect(store.floatingPanels).toHaveLength(1);
     expect(store.floatingPanels[0].id).toBe(floatId);
-    expect(store.floatingPanels[0].panelIds).toEqual(['inspector', 'file-info']);
+    expect(store.floatingPanels[0].panelIds).toEqual(['inspector', 'saved-searches']);
     expect(store.floatingPanels[0].activePanelId).toBe('inspector');
     expect(store.focusedPanelId).toBe('inspector');
   });
@@ -493,29 +493,29 @@ describe('LayoutStore float collapse and cross-window drops', () => {
   it('adds a docked panel dragged from the main window to a float and expands it', () => {
     const store = createStore();
     store.openPanel('inspector');
-    store.openPanel('file-info');
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.openPanel('saved-searches');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.undockPanel('inspector', UNDOCK_BOUNDS);
     const floatId = floatOf(store, 'inspector').id;
     store.setFloatingPanelCollapsed(floatId, true);
 
-    store.movePanelToFloat('file-info', floatId);
+    store.movePanelToFloat('saved-searches', floatId);
 
     const float = store.floatingPanels[0];
-    expect(float.panelIds).toEqual(['inspector', 'file-info']);
-    expect(float.activePanelId).toBe('file-info');
+    expect(float.panelIds).toEqual(['inspector', 'saved-searches']);
+    expect(float.activePanelId).toBe('saved-searches');
     expect(float.collapsed).toBeUndefined();
     expect(float.bounds.height).toBe(UNDOCK_BOUNDS.height);
-    expect(store.focusedPanelId).toBe('file-info');
-    expect(groupIdOf(store, 'file-info')).toBe('');
+    expect(store.focusedPanelId).toBe('saved-searches');
+    expect(groupIdOf(store, 'saved-searches')).toBe('');
   });
 
   it('adds a docked tab group dragged from the main window to a float', () => {
     const store = createStore();
-    for (const panelId of ['inspector', 'file-info', 'locations', 'tags'] as const) {
+    for (const panelId of ['inspector', 'saved-searches', 'locations', 'tags'] as const) {
       store.openPanel(panelId);
     }
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     store.dockPanel('tags', 'locations', 'tab');
     store.undockTabGroup(groupIdOf(store, 'locations'), UNDOCK_BOUNDS);
     const floatId = floatOf(store, 'locations').id;
@@ -523,10 +523,10 @@ describe('LayoutStore float collapse and cross-window drops', () => {
     store.moveTabGroupToFloat(groupIdOf(store, 'inspector'), floatId);
 
     const float = store.floatingPanels[0];
-    expect(float.panelIds).toEqual(['locations', 'tags', 'inspector', 'file-info']);
+    expect(float.panelIds).toEqual(['locations', 'tags', 'inspector', 'saved-searches']);
     expect(float.activePanelId).toBe('inspector');
     expect(store.isPanelOpen('inspector')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelOpen('saved-searches')).toBe(true);
     expect(groupIdOf(store, 'inspector')).toBe('');
   });
 });

@@ -79,7 +79,6 @@
     justify-content: center;
 
     opacity: 0;
-
   }
 }
 
@@ -87,6 +86,54 @@
   &:hover {
     .tag-option-info {
       opacity: 1;
+    }
+  }
+}
+
+// Compact tags field inside the File Metadata panel: chips + type-to-add,
+// autocomplete list only while typing, no resize handles or stored heights.
+#tag-editor.tag-editor-compact {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  resize: none;
+  overflow: visible;
+
+  > input {
+    margin: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  // The virtualized list sizes itself from its container, so give the
+  // compact dropdown a fixed height instead of the panel-filling flex.
+  .virtualized-grid {
+    flex: 0 0 auto;
+    height: 12rem;
+  }
+
+  [role='grid'] {
+    height: 100%;
+    overflow-y: auto;
+    border: 0.0625rem solid var(--border-color);
+    border-top: 0;
+  }
+
+  > .tag-editor-compact-summary {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    resize: none;
+    transform: none;
+    border-bottom: 0;
+    padding: 0 0 0.25rem;
+    overflow: visible;
+
+    > * {
+      transform: none;
+      height: auto;
+      overflow: visible;
+      padding: 0;
     }
   }
 }

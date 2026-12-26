@@ -62,14 +62,14 @@ describe('LayoutStore.toggleInspectorVisibility', () => {
 
   it('hides the split containing an Inspector tab group', () => {
     const store = createStore();
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     const split = store.nodes.get('split-inspector');
     expect(split?.hidden).toBe(true);
 
     store.toggleInspectorVisibility();
     expect(split?.hidden).toBe(false);
     expect(store.isPanelOpen('inspector')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelOpen('saved-searches')).toBe(true);
 
     store.toggleInspectorVisibility();
     expect(split?.hidden).toBe(true);
@@ -158,48 +158,44 @@ describe('LayoutStore panel visibility toggling', () => {
   it('reports panels inside a collapsed split as not visible', () => {
     const store = createStore();
     expect(store.isPanelVisible('inspector')).toBe(false);
-    expect(store.isPanelVisible('tag-summary')).toBe(false);
-    expect(store.isPanelVisible('file-info')).toBe(false);
     expect(store.isPanelVisible('locations')).toBe(true);
 
     store.toggleInspectorVisibility();
     expect(store.isPanelVisible('inspector')).toBe(true);
-    expect(store.isPanelVisible('tag-summary')).toBe(true);
-    expect(store.isPanelVisible('file-info')).toBe(true);
 
     store.toggleInspectorVisibility();
-    expect(store.isPanelVisible('tag-summary')).toBe(false);
+    expect(store.isPanelVisible('inspector')).toBe(false);
   });
 
   it('expands the hidden split on the first panel button click, then closes on the next', () => {
     const store = createStore();
     const split = store.nodes.get('split-inspector');
     expect(split?.hidden).toBe(true);
-    expect(store.isPanelVisible('tag-summary')).toBe(false);
+    expect(store.isPanelVisible('inspector')).toBe(false);
 
-    store.togglePanel('tag-summary');
+    store.togglePanel('inspector');
     expect(split?.hidden).toBe(false);
-    expect(store.isPanelOpen('tag-summary')).toBe(true);
-    expect(store.isPanelVisible('tag-summary')).toBe(true);
+    expect(store.isPanelOpen('inspector')).toBe(true);
+    expect(store.isPanelVisible('inspector')).toBe(true);
 
-    store.togglePanel('tag-summary');
-    expect(store.isPanelOpen('tag-summary')).toBe(false);
-    expect(store.isPanelVisible('tag-summary')).toBe(false);
+    store.togglePanel('inspector');
+    expect(store.isPanelOpen('inspector')).toBe(false);
+    expect(store.isPanelVisible('inspector')).toBe(false);
   });
 
   it('opens a closed panel inside a hidden split and reveals the split', () => {
     const store = createStore();
     const split = store.nodes.get('split-inspector');
     store.setHidden({ kind: 'container', id: 'split-inspector' }, false);
-    store.closePanel('tag-summary');
+    store.closePanel('inspector');
     store.setHidden({ kind: 'container', id: 'split-inspector' }, true);
-    expect(store.isPanelOpen('tag-summary')).toBe(false);
-    expect(store.isPanelVisible('tag-summary')).toBe(false);
+    expect(store.isPanelOpen('inspector')).toBe(false);
+    expect(store.isPanelVisible('inspector')).toBe(false);
 
-    store.togglePanel('tag-summary');
-    expect(store.isPanelOpen('tag-summary')).toBe(true);
+    store.togglePanel('inspector');
+    expect(store.isPanelOpen('inspector')).toBe(true);
     expect(split?.hidden).toBe(false);
-    expect(store.isPanelVisible('tag-summary')).toBe(true);
+    expect(store.isPanelVisible('inspector')).toBe(true);
   });
 
   it('applies collapsed visibility and reveal behavior to every split', () => {
@@ -229,13 +225,13 @@ describe('LayoutStore panel visibility toggling', () => {
       sizes: number[];
     };
 
-    store.closePanel('file-info');
-    store.closePanel('file-extra-properties-editor');
-    store.openPanel('file-info');
+    store.dockPanel('saved-searches', 'inspector', 'split-bottom');
+    store.closePanel('saved-searches');
+    store.openPanel('saved-searches');
     const afterFirstRestore = split.sizes.slice();
 
-    store.closePanel('file-info');
-    store.openPanel('file-info');
+    store.closePanel('saved-searches');
+    store.openPanel('saved-searches');
     const afterSecondRestore = split.sizes.slice();
 
     expect(afterSecondRestore).toHaveLength(afterFirstRestore.length);
@@ -244,41 +240,28 @@ describe('LayoutStore panel visibility toggling', () => {
     });
   });
 
-  it('preserves the Inspector split for closed panels and restores them into it', () => {
+  it('restores the Inspector beside the content after it was closed', () => {
     const store = createStore();
     store.toggleInspectorVisibility();
-    for (const id of [
-      'file-info',
-      'file-extra-properties-editor',
-      'file-tags-editor',
-      'tag-summary',
-    ] as const) {
-      store.closePanel(id);
-    }
+    store.closePanel('inspector');
+    expect(store.isPanelOpen('inspector')).toBe(false);
 
-    expect(store.nodes.get('split-inspector')).toBeDefined();
-    expect(
-      (store.root as unknown as { children: { id: string }[] }).children.map((c) => c.id),
-    ).toContain('split-inspector');
-
-    store.openPanel('tag-summary');
-    const split = store.nodes.get('split-inspector') as unknown as {
-      children: { id: string }[];
-    };
-    expect(split.children.map((child) => child.id)).toContain('leaf-tag-summary');
+    store.openPanel('inspector');
+    expect(store.isPanelOpen('inspector')).toBe(true);
+    expect(store.isPanelVisible('inspector')).toBe(true);
   });
 
   it('reveals a collapsed tab group containing the target panel', () => {
     const store = createStore();
     store.toggleInspectorVisibility();
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
     const group = store.nodes.get('leaf-inspector');
     store.setCollapsed({ kind: 'container', id: 'leaf-inspector' }, true);
-    expect(store.isPanelVisible('file-info')).toBe(false);
+    expect(store.isPanelVisible('saved-searches')).toBe(false);
 
-    store.togglePanel('file-info');
+    store.togglePanel('saved-searches');
     expect(group?.collapsed).toBe(false);
-    expect(store.isPanelVisible('file-info')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelVisible('saved-searches')).toBe(true);
+    expect(store.isPanelOpen('saved-searches')).toBe(true);
   });
 });

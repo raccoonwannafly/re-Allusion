@@ -108,7 +108,7 @@ export const FileViewerMenuItems = ({ file }: { file: ClientFile }) => {
       />
       <MenuSubItem text="Tagging..." icon={IconSet.TAG_ADD}>
         <MenuItem
-          onClick={layoutStore.openFileTagsEditor}
+          onClick={layoutStore.openFileMetadataTags}
           text="Open Tag Selector"
           icon={IconSet.TAG}
         />

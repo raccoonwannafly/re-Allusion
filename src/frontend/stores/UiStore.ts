@@ -1665,11 +1665,11 @@ class UiStore {
     } else if (matches(hotkeyMap.toggleInspector)) {
       this.rootStore.layoutStore.toggleInspector();
     } else if (matches(hotkeyMap.openFileTagsEditor)) {
-      this.rootStore.layoutStore.focusOrCloseFileTagsEditor();
+      this.rootStore.layoutStore.focusOrCloseFileMetadataTags();
     } else if (matches(hotkeyMap.toggleExtraPropertiesEditor)) {
-      this.rootStore.layoutStore.toggleFileExtraPropertiesEditor();
+      this.rootStore.layoutStore.toggleFileMetadataPanel();
     } else if (matches(hotkeyMap.toggleLeftFileInfoViewer)) {
-      this.rootStore.layoutStore.toggleFileExifEditor();
+      this.rootStore.layoutStore.toggleFileMetadataPanel();
     } else if (matches(hotkeyMap.toggleTagPalettesEditor)) {
       this.toggleTagPaletteEditor();
     } else if (matches(hotkeyMap.toggleIncludeSubtagsInTagSelectorSuggestionMatches)) {

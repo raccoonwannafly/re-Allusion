@@ -41,13 +41,18 @@ const REM_VALUE = parseFloat(getComputedStyle(document.documentElement).fontSize
 const MIN_SUMMARY_THRESHOLD = REM_VALUE * 2.1;
 
 interface FileTagsEditorProps {
-  headerContainerId: string;
+  headerContainerId?: string;
   /** Hosted in a dock panel: the layout owns the size, so no stored height or resize. */
   fillPanel?: boolean;
+  /**
+   * Embedded in the File Metadata panel: chips + type-to-add only, no settings
+   * button, no stored heights, autocomplete list only while typing.
+   */
+  compact?: boolean;
 }
 
 export const FileTagsEditor = observer((props: FileTagsEditorProps) => {
-  const { headerContainerId, fillPanel = false } = props;
+  const { headerContainerId, fillPanel = false, compact = false } = props;
   const { uiStore } = useStore();
   const clearInputOnSelect = uiStore.isClearTagSelectorsOnSelectEnabled;
   const [inputText, setInputText] = useState('');
@@ -155,7 +160,7 @@ export const FileTagsEditor = observer((props: FileTagsEditorProps) => {
     storedSummaryHeight ? parseFloat(storedSummaryHeight) > MIN_SUMMARY_THRESHOLD : true,
   );
   useEffect(() => {
-    if (!panelRef.current || !summaryRef.current) {
+    if (compact || !panelRef.current || !summaryRef.current) {
       return;
     }
     const storeHeight = debounce((val: string) => localStorage.setItem(PANEL_SIZE_ID, val));
@@ -238,7 +243,7 @@ export const FileTagsEditor = observer((props: FileTagsEditorProps) => {
         cancelAnimationFrame(rafID);
       }
     };
-  }, [fillPanel]);
+  }, [fillPanel, compact]);
 
   const resetTextBox = useCallback(
     (force?: boolean) => {
@@ -260,24 +265,56 @@ export const FileTagsEditor = observer((props: FileTagsEditorProps) => {
 
   const handleTagContextMenu = TagSummaryMenu();
 
+  const summary = (
+    <div
+      ref={summaryRef}
+      className={compact ? 'tag-editor-compact-summary' : undefined}
+      style={compact ? undefined : { height: storedSummaryHeight ?? undefined }}
+    >
+      {uiStore.fileSelection.size === 0 ? (
+        compact ? null : (
+          <div>
+            <i>
+              <b>No files selected</b>
+            </i>
+          </div> // eslint-disable-line prettier/prettier
+        )
+      ) : (
+        (compact || showSummary) && (
+          <TagSummary
+            counter={counter}
+            removeTag={removeTag}
+            onContextMenu={handleTagContextMenu}
+            hideEmptyText={compact}
+          />
+        )
+      )}
+    </div>
+  );
+
   return (
     <>
-      <PortalButtonWrapper containerId={headerContainerId}>
-        <TagSelectorSettingsButton />
-      </PortalButtonWrapper>
+      {!compact && headerContainerId && (
+        <PortalButtonWrapper containerId={headerContainerId}>
+          <TagSelectorSettingsButton />
+        </PortalButtonWrapper>
+      )}
       <div
         ref={panelRef}
         id="tag-editor"
-        style={fillPanel ? undefined : { height: storedHeight ?? undefined }}
+        className={compact ? 'tag-editor-compact' : undefined}
+        style={fillPanel || compact ? undefined : { height: storedHeight ?? undefined }}
         role="combobox"
         aria-haspopup="grid"
         aria-expanded="true"
         aria-owns={POPUP_ID}
       >
+        {compact && summary}
         <input
           type="text"
           spellCheck={false}
           value={inputText}
+          placeholder={compact ? 'Type to add tags' : undefined}
           aria-autocomplete="list"
           onChange={handleInput}
           onPaste={handlePaste}
@@ -287,31 +324,17 @@ export const FileTagsEditor = observer((props: FileTagsEditorProps) => {
           aria-activedescendant={activeDescendant}
           ref={inputRef}
         />
-        <MatchingTagsList
-          ref={gridRef}
-          inputText={dobuncedQuery}
-          getTabMatchTagRef={getTabMatchTagRef}
-          counter={counter}
-          resetTextBox={resetTextBox}
-          onContextMenu={handleTagContextMenu}
-        />
-        <div ref={summaryRef} style={{ height: storedSummaryHeight ?? undefined }}>
-          {uiStore.fileSelection.size === 0 ? (
-            <div>
-              <i>
-                <b>No files selected</b>
-              </i>
-            </div> // eslint-disable-line prettier/prettier
-          ) : (
-            showSummary && (
-              <TagSummary
-                counter={counter}
-                removeTag={removeTag}
-                onContextMenu={handleTagContextMenu}
-              />
-            )
-          )}
-        </div>
+        {(!compact || inputText.trim().length > 0) && (
+          <MatchingTagsList
+            ref={gridRef}
+            inputText={dobuncedQuery}
+            getTabMatchTagRef={getTabMatchTagRef}
+            counter={counter}
+            resetTextBox={resetTextBox}
+            onContextMenu={handleTagContextMenu}
+          />
+        )}
+        {!compact && summary}
       </div>
     </>
   );
@@ -397,32 +420,35 @@ interface TagSummaryProps {
   counter: IComputedValue<Map<ClientTag, [number, boolean]>>;
   removeTag: (tag: ClientTag) => void;
   onContextMenu?: (e: React.MouseEvent<HTMLElement>, tag: ClientTag) => void;
+  hideEmptyText?: boolean;
 }
 
-const TagSummary = observer(({ counter, removeTag, onContextMenu }: TagSummaryProps) => {
-  const { uiStore } = useStore();
-  const sortedTags: ClientTag[] = Array.from(counter.get().entries())
-    // Sort based on count
-    .sort((a, b) => b[1][0] - a[1][0])
-    .map((pair) => pair[0]);
+const TagSummary = observer(
+  ({ counter, removeTag, onContextMenu, hideEmptyText = false }: TagSummaryProps) => {
+    const { uiStore } = useStore();
+    const sortedTags: ClientTag[] = Array.from(counter.get().entries())
+      // Sort based on count
+      .sort((a, b) => b[1][0] - a[1][0])
+      .map((pair) => pair[0]);
 
-  return (
-    <div className="config-scrollbar" onMouseDown={(e) => e.preventDefault()}>
-      <IncrementalTagItems
-        tags={sortedTags}
-        counter={counter}
-        removeTag={removeTag}
-        onContextMenu={onContextMenu}
-        chunkSize={uiStore.fileSelection.size > 1 ? 5 : 100}
-      />
-      {sortedTags.length === 0 && (
-        <i>
-          <b>No tags added yet</b>
-        </i>
-      )}
-    </div>
-  );
-});
+    return (
+      <div className="config-scrollbar" onMouseDown={(e) => e.preventDefault()}>
+        <IncrementalTagItems
+          tags={sortedTags}
+          counter={counter}
+          removeTag={removeTag}
+          onContextMenu={onContextMenu}
+          chunkSize={uiStore.fileSelection.size > 1 ? 5 : 100}
+        />
+        {sortedTags.length === 0 && !hideEmptyText && (
+          <i>
+            <b>No tags added yet</b>
+          </i>
+        )}
+      </div>
+    );
+  },
+);
 
 interface IncrementalTagItemsProps {
   tags: ClientTag[];

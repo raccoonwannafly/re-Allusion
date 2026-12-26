@@ -63,6 +63,7 @@ import {
   createSlideDefaultLayout,
   defaultPanelState,
   getLeafNodeId,
+  INSPECTOR_SPLIT_ID,
   MAIN_SPLIT_ID,
 } from '../containers/AppLayout/defaultLayout';
 import { sanitizeFloatingRecords, type WorkArea } from '../layout/floating';
@@ -1220,12 +1221,6 @@ export default class LayoutStore {
       return;
     }
     this.openPanel(panelId);
-    // Opening the tag editor means the user wants to type a tag right away;
-    // keep that behaviour on this shared presence path so the toolbar does not
-    // need a dedicated button.
-    if (panelId === 'file-tags-editor') {
-      this.rootStore.uiStore.setFocusTagEditor(true);
-    }
   }
 
   @action.bound setPanelOpen(panelId: PanelId, open: boolean): void {
@@ -1361,13 +1356,11 @@ export default class LayoutStore {
   }
 
   /**
-   * Shortcut behaviour: focus the editor input when it does not have focus,
-   * and only close the editor when the input itself already has focus.
-   * `focusedPanelId` is not used here because the dock engine marks the panel as
-   * focused when it opens, even if the input has since lost DOM focus.
+   * Shortcut behaviour: focus the Tags input in the File Metadata panel when
+   * it does not have focus, and only close the panel when the input itself
+   * already has focus.
    */
-  @action.bound focusOrCloseFileTagsEditor(): void {
-    // The tag editor may be docked in the main window or hosted by a float.
+  @action.bound focusOrCloseFileMetadataTags(): void {
     const input =
       findElementInActiveDocuments<HTMLElement>('#tag-editor')?.querySelector('input') ?? null;
     const ownerDocument = input?.ownerDocument;
@@ -1376,48 +1369,23 @@ export default class LayoutStore {
       ownerDocument !== undefined &&
       ownerDocument.activeElement === input &&
       (typeof ownerDocument.hasFocus !== 'function' || ownerDocument.hasFocus());
-    if (this.isPanelOpen('file-tags-editor') && isInputFocused) {
-      this.closeFileTagsEditor();
+    if (this.isPanelVisible('inspector') && isInputFocused) {
+      this.closePanel('inspector');
     } else {
-      this.openFileTagsEditor();
+      this.openFileMetadataTags();
     }
   }
 
-  @action.bound openFileTagsEditor(): void {
-    this.openPanel('file-tags-editor');
+  @action.bound openFileMetadataTags(): void {
+    if (!this.isPanelVisible('inspector')) {
+      this.togglePanel('inspector');
+    }
     this.rootStore.uiStore.setFocusTagEditor(true);
   }
 
-  @action.bound closeFileTagsEditor(): void {
-    this.closePanel('file-tags-editor');
-  }
-
-  @action.bound toggleFileExtraPropertiesEditor(): void {
-    this.togglePanel('file-extra-properties-editor');
-  }
-
-  @action.bound openFileExtraPropertiesEditor(): void {
-    if (this.rootStore.uiStore.fileSelection.size > 0) {
-      this.openPanel('file-extra-properties-editor');
-    }
-  }
-
-  @action.bound closeFileExtraPropertiesEditor(): void {
-    this.closePanel('file-extra-properties-editor');
-  }
-
-  @action.bound toggleFileExifEditor(): void {
-    this.togglePanel('file-info');
-  }
-
-  @action.bound openFileExifEditor(): void {
-    if (this.rootStore.uiStore.fileSelection.size > 0) {
-      this.openPanel('file-info');
-    }
-  }
-
-  @action.bound closeFileExifEditor(): void {
-    this.closePanel('file-info');
+  /** The old extra-properties / file-info shortcuts now toggle File Metadata. */
+  @action.bound toggleFileMetadataPanel(): void {
+    this.toggleInspectorVisibility();
   }
 
   @action.bound openAllPanels(): void {
@@ -2250,10 +2218,17 @@ export default class LayoutStore {
         node.setChildren(children, [1]);
         return node;
       }
-      // Preserve a split that carries collapse state or is still the recorded
-      // home of a closed panel, so reopening that panel restores into the same
-      // container instead of splitting beside its former parent/sibling.
-      if (node.hidden || node.collapsed || this._isSplitReferencedByClosedPanel(node.id)) {
+      // Preserve the right-side File Metadata section (a single panel since
+      // the old editor panels were removed, so it would otherwise flatten
+      // away and its hide/restore toggle would degrade to close/open), a
+      // split that carries collapse state, or one still recorded as the home
+      // of a closed panel, so reopening restores into the same container.
+      if (
+        node.id === INSPECTOR_SPLIT_ID ||
+        node.hidden ||
+        node.collapsed ||
+        this._isSplitReferencedByClosedPanel(node.id)
+      ) {
         node.setChildren(children, [1]);
         return node;
       }

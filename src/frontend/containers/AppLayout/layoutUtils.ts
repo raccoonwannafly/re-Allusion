@@ -13,7 +13,7 @@ import {
   type LayoutParseResult,
   type PanelState,
 } from '../../../api/layout';
-import { createDefaultLayout, defaultPanelState } from './defaultLayout';
+import { createDefaultLayout, defaultPanelState, INSPECTOR_SPLIT_ID } from './defaultLayout';
 import { DockNode, LayoutIssue } from './types';
 
 interface ValidationResult extends LayoutParseResult {
@@ -70,6 +70,62 @@ function isDockNode(value: unknown): value is DockNode {
     );
   }
   return false;
+}
+
+/**
+ * Prunes tabs for panels that no longer exist (e.g. the removed Tag Summary /
+ * File Tags Editor / Extra File Properties Editor / File Info panels) from a
+ * persisted dock tree, so an old layout keeps its arrangement instead of
+ * falling back to the default layout. Empty tab groups/splits are dropped and
+ * single-child splits collapse into their child.
+ */
+function pruneUnknownPanels(value: unknown): unknown {
+  if (!isRecord(value)) {
+    return value;
+  }
+  if (value.kind === 'tab-group' && Array.isArray(value.tabs)) {
+    const tabs = value.tabs.filter(isPanelId);
+    if (tabs.length === 0) {
+      return undefined;
+    }
+    return {
+      ...value,
+      tabs,
+      activeTabId:
+        isPanelId(value.activeTabId) && tabs.includes(value.activeTabId)
+          ? value.activeTabId
+          : tabs[0],
+    };
+  }
+  if (value.kind === 'split' && Array.isArray(value.children)) {
+    const children: unknown[] = [];
+    const sizes: number[] = [];
+    value.children.forEach((child, index) => {
+      const pruned = pruneUnknownPanels(child);
+      if (pruned !== undefined) {
+        children.push(pruned);
+        sizes.push(
+          Array.isArray(value.sizes) && isNumber(value.sizes[index]) ? value.sizes[index] : 1,
+        );
+      }
+    });
+    if (children.length === 0) {
+      return undefined;
+    }
+    if (
+      children.length === 1 &&
+      value.id !== INSPECTOR_SPLIT_ID &&
+      value.hidden !== true &&
+      value.collapsed !== true
+    ) {
+      return children[0];
+    }
+    if (children.length === 1) {
+      return { ...value, children, sizes: [1] };
+    }
+    return { ...value, children, sizes };
+  }
+  return value;
 }
 
 function isFloatingPanel(value: unknown): value is FloatingPanelState {
@@ -168,7 +224,8 @@ function validateLayoutDTO(value: unknown): ValidationResult {
       usedFallback: true,
     };
   }
-  if (!isDockNode(value.root)) {
+  const root = pruneUnknownPanels(value.root);
+  if (!isDockNode(root)) {
     return {
       layout: createDefaultLayout(),
       issues: [...issues, { level: 'error', message: 'Invalid dock root.' }],
@@ -177,23 +234,38 @@ function validateLayoutDTO(value: unknown): ValidationResult {
   }
 
   const seenFloatIds = new Set<string>();
-  const floatingPanels = Array.isArray(value.floatingPanels)
-    ? value.floatingPanels.filter((f): f is FloatingPanelState => {
-        if (!isFloatingPanel(f)) {
-          issues.push({ level: 'warning', message: 'Dropped invalid floating panel record.' });
-          return false;
+  // Prune removed panel ids from floats too, keeping the surviving tabs.
+  const rawFloatingPanels = Array.isArray(value.floatingPanels)
+    ? value.floatingPanels.map((f) => {
+        if (!isRecord(f) || !Array.isArray(f.panelIds)) {
+          return f;
         }
-        if (seenFloatIds.has(f.id)) {
-          issues.push({
-            level: 'warning',
-            message: `Dropped duplicate floating panel record "${f.id}".`,
-          });
-          return false;
-        }
-        seenFloatIds.add(f.id);
-        return true;
+        const panelIds = f.panelIds.filter(isPanelId);
+        return {
+          ...f,
+          panelIds,
+          activePanelId:
+            isPanelId(f.activePanelId) && panelIds.includes(f.activePanelId)
+              ? f.activePanelId
+              : panelIds[0],
+        };
       })
     : [];
+  const floatingPanels = rawFloatingPanels.filter((f): f is FloatingPanelState => {
+    if (!isFloatingPanel(f)) {
+      issues.push({ level: 'warning', message: 'Dropped invalid floating panel record.' });
+      return false;
+    }
+    if (seenFloatIds.has(f.id)) {
+      issues.push({
+        level: 'warning',
+        message: `Dropped duplicate floating panel record "${f.id}".`,
+      });
+      return false;
+    }
+    seenFloatIds.add(f.id);
+    return true;
+  });
 
   const focusedPanelId = isPanelId(value.focusedPanelId) ? value.focusedPanelId : BASE_PANEL_ID;
 
@@ -201,7 +273,7 @@ function validateLayoutDTO(value: unknown): ValidationResult {
   // validation only rejects an unusable root and sanitizes the loose fields.
   return {
     layout: {
-      root: value.root,
+      root,
       floatingPanels,
       panelState: sanitizePanelState(value.panelState),
       focusedPanelId,

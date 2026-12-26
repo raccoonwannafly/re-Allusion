@@ -9,13 +9,7 @@ import type RootStore from '../src/frontend/stores/RootStore';
 
 const NON_BASE_PANELS = PanelIds.filter((id) => id !== BASE_PANEL_ID);
 const LEFT_PANEL_IDS: PanelId[] = ['locations', 'tags', 'saved-searches'];
-const RIGHT_PANEL_IDS: PanelId[] = [
-  'inspector',
-  'tag-summary',
-  'file-tags-editor',
-  'file-extra-properties-editor',
-  'file-info',
-];
+const RIGHT_PANEL_IDS: PanelId[] = ['inspector'];
 
 function createStore(): LayoutStore {
   return new LayoutStore({} as RootStore);
@@ -31,7 +25,7 @@ describe('LayoutStore.toggleAllPanels', () => {
     store.openPanel('inspector');
     store.openPanel('locations');
     // Build a non-trivial layout: a tab group with a specific active tab.
-    store.dockPanel('file-info', 'inspector', 'tab');
+    store.dockPanel('saved-searches', 'inspector', 'tab');
 
     const openBefore = openPanels(store);
     const layoutBefore = store.getPersistentPreferences().layoutSnapshots.normal;
@@ -137,7 +131,7 @@ describe('LayoutStore layout modes', () => {
 
   it('keeps a separate snapshot per mode', () => {
     const store = createStore();
-    store.closePanel('file-info');
+    store.closePanel('locations');
     const normal = store.getPersistentPreferences().layoutSnapshots.normal;
 
     store.setLayoutMode('slide');
@@ -145,19 +139,17 @@ describe('LayoutStore layout modes', () => {
     expect([...openPanels(store)].sort()).toEqual([...RIGHT_PANEL_IDS].sort());
 
     // Edits in slide mode stay in the slide snapshot.
-    store.closePanel('tag-summary');
+    store.closePanel('inspector');
     store.setLayoutMode('normal');
     expect(store.getPersistentPreferences().layoutSnapshots.normal).toEqual(normal);
     expect(store.isPanelOpen('inspector')).toBe(true);
-    expect(store.isPanelOpen('file-info')).toBe(false);
-    expect(store.isPanelOpen('tag-summary')).toBe(true);
+    expect(store.isPanelOpen('locations')).toBe(false);
 
     store.setLayoutMode('slide');
-    expect(store.isPanelOpen('tag-summary')).toBe(false);
-    expect(store.isPanelOpen('file-info')).toBe(true);
+    expect(store.isPanelOpen('inspector')).toBe(false);
   });
 
-  it('groups the right panels in one collapsed split by default', () => {
+  it('groups the File Metadata panel in one collapsed split by default', () => {
     const store = createStore();
 
     for (const id of [...LEFT_PANEL_IDS, ...RIGHT_PANEL_IDS]) {

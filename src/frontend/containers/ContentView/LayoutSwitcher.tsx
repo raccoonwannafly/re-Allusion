@@ -95,22 +95,21 @@ const Layout = ({ contentRect, dockMode = false }: LayoutProps) => {
         // When the activeElement GalleryItem goes out of view, focus will be handed over to the body element:
         // -> Gallery keyboard shortkeys stop working. So, force focus on Gallery container instead
         // But not when the TagEditor overlay is open: it will close onBlur
-        if (
-          !layoutStore.isPanelOpen('file-tags-editor') &&
-          !layoutStore.isPanelOpen('file-extra-properties-editor')
-        ) {
+        if (!document.activeElement?.closest('.file-metadata-panel')) {
           FocusManager.focusGallery();
         }
       } else if (e.key === 'ArrowRight' && index < fileStore.fileList.length - 1) {
         index += 1;
-        if (
-          !layoutStore.isPanelOpen('file-tags-editor') &&
-          !layoutStore.isPanelOpen('file-extra-properties-editor')
-        ) {
+        if (!document.activeElement?.closest('.file-metadata-panel')) {
           FocusManager.focusGallery();
         }
         // ctrl + space = jump to next single item, useful when using the file tag editor
-      } else if (e.key === ' ' && (e.metaKey || e.ctrlKey) && index < fileStore.fileList.length - 1) { // eslint-disable-line prettier/prettier
+      } else if (
+        e.key === ' ' &&
+        (e.metaKey || e.ctrlKey) &&
+        index < fileStore.fileList.length - 1
+      ) {
+        // eslint-disable-line prettier/prettier
         index += 1;
         clearSelection = true;
       } else {

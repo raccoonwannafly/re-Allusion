@@ -44,7 +44,7 @@ function getMasonryEnvironmentKey(
 const worker = new MasonryWorkerAdapter();
 
 const MasonryRenderer = observer(({ contentRect, select, lastSelectionIndex }: GalleryProps) => {
-  const { fileStore, uiStore, layoutStore } = useStore();
+  const { fileStore, uiStore } = useStore();
   const [containerHeight, setContainerHeight] = useState<number>();
   // The timestamp from when the layout was last updated
   const [layoutTimestamp, setLayoutTimestamp] = useState<Date>(new Date());
@@ -140,7 +140,7 @@ const MasonryRenderer = observer(({ contentRect, select, lastSelectionIndex }: G
       select(fileStore.fileList[index], e.ctrlKey || e.metaKey, e.shiftKey);
 
       // Don't change focus when TagEditor overlay is open: is closes onBlur
-      if (!layoutStore.isPanelOpen('file-tags-editor')) {
+      if (!document.activeElement?.closest('.file-metadata-panel')) {
         FocusManager.focusGallery();
       }
     });

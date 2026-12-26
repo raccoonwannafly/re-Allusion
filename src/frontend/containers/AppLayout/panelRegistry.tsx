@@ -1,15 +1,6 @@
 import { observer } from 'mobx-react-lite';
-import React, { useId } from 'react';
-import { Toolbar } from 'widgets/toolbar';
+import React from 'react';
 
-import ExifViewer from '../../components/ExifViewer';
-import {
-  FileExtraPropertiesEditor,
-  PortalButtonWrapper,
-} from '../../components/FileExtraPropertiesEditor';
-import { FileTagsEditor } from '../../components/FileTagsEditor';
-import FileTags from '../../components/FileTag';
-import TagSelectorSettingsButton from '../../components/TagSelectorSettingsButton';
 import ContentView from '../ContentView';
 import Inspector from '../Inspector';
 import LocationsPanel from '../Panels/LocationsPanel';
@@ -46,69 +37,6 @@ function dockTreePanel(
   return View;
 }
 
-/** Each editor owns its portal target so concurrently mounted tabs cannot share a header. */
-const DockEditorHeaderSlot = ({
-  children,
-}: {
-  children: (headerId: string) => React.ReactNode;
-}) => {
-  const headerId = useId();
-  return (
-    <div className="dock-panel-fill">
-      <Toolbar id={headerId} className="dock-panel-toolbar" label="Panel controls" />
-      {children(headerId)}
-    </div>
-  );
-};
-
-const DockFileTagsEditor = () => (
-  <DockEditorHeaderSlot>
-    {(headerId) => <FileTagsEditor headerContainerId={headerId} fillPanel />}
-  </DockEditorHeaderSlot>
-);
-
-const DockFileExtraPropertiesEditor = () => (
-  <DockEditorHeaderSlot>
-    {(headerId) => (
-      <FileExtraPropertiesEditor
-        id="extra-properties-editor-panel"
-        addButtonContainerID={headerId}
-        menuPlacement="right-start"
-        fillPanel
-      />
-    )}
-  </DockEditorHeaderSlot>
-);
-
-const DockFileInfo = observer(() => {
-  const { uiStore } = useStore();
-  const file = uiStore.focusedFile;
-  return file ? <ExifViewer file={file} /> : null;
-});
-
-const DockTagSummary = observer(() => {
-  const { uiStore } = useStore();
-  const file = uiStore.focusedFile;
-  return (
-    <DockEditorHeaderSlot>
-      {(headerId) => (
-        <>
-          <PortalButtonWrapper containerId={headerId}>
-            <TagSelectorSettingsButton />
-          </PortalButtonWrapper>
-          <div className="tag-summary-panel config-scrollbar">
-            {file ? (
-              <FileTags file={file} />
-            ) : (
-              <span className="tag-summary-empty">No file selected</span>
-            )}
-          </div>
-        </>
-      )}
-    </DockEditorHeaderSlot>
-  );
-});
-
 // Main Gallery View
 const DockContentView = () => (
   <main id="main">
@@ -122,9 +50,6 @@ export const PANEL_REGISTRY: Record<PanelId, React.ComponentType> = {
   locations: dockTreePanel(LocationsPanel, 'DockLocationsPanel'),
   tags: dockTreePanel(TagsPanel, 'DockTagsPanel'),
   'saved-searches': dockTreePanel(SavedSearchesPanel, 'DockSavedSearchesPanel'),
+  // The single right-side panel: File Metadata (see panelIds).
   inspector: () => <Inspector dockMode />,
-  'file-tags-editor': DockFileTagsEditor,
-  'file-extra-properties-editor': DockFileExtraPropertiesEditor,
-  'file-info': DockFileInfo,
-  'tag-summary': DockTagSummary,
 };
