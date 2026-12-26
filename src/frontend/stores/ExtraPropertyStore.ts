@@ -44,7 +44,8 @@ class ExtraPropertyStore {
     extraProperty: ClientExtraProperty,
     previousName?: string,
   ): void {
-    if (!this.rootStore.fileStore.isFileMetadataSyncEnabled) {
+    const fileStore = this.rootStore ? this.rootStore.fileStore : undefined;
+    if (!fileStore || !fileStore.isFileMetadataSyncEnabled) {
       return;
     }
     const existing = this.extraPropertyRewriteTimers.get(extraProperty.id);
@@ -56,7 +57,7 @@ class ExtraPropertyStore {
       setTimeout(() => {
         this.extraPropertyRewriteTimers.delete(extraProperty.id);
         void (async () => {
-          const dtos = await this.rootStore.fileStore.collectFilesWithExtraProperty(
+          const dtos = await fileStore.collectFilesWithExtraProperty(
             extraProperty.id,
           );
           // Renaming to/from a standard name moves the value between the
@@ -68,7 +69,7 @@ class ExtraPropertyStore {
                 .filter((name): name is string => name !== undefined),
             ),
           );
-          this.rootStore.fileStore.queueMetadataRewrites(dtos, undefined, standardFields);
+          fileStore.queueMetadataRewrites(dtos, undefined, standardFields);
         })().catch((e) => console.error('Could not queue extra-property rewrites', e));
       }, 1000),
     );

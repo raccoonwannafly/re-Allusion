@@ -34,7 +34,8 @@ class TagStore {
    * in affected files are stale; queue rewrites (debounced per tag).
    */
   scheduleTagMetadataRewrite(tag: ClientTag): void {
-    if (tag.isLocationTag || !this.rootStore.fileStore?.isFileMetadataSyncEnabled) {
+    const fileStore = this.rootStore ? this.rootStore.fileStore : undefined;
+    if (tag.isLocationTag || !fileStore || !fileStore.isFileMetadataSyncEnabled) {
       return;
     }
     const existing = this.tagMetadataRewriteTimers.get(tag.id);
@@ -45,7 +46,7 @@ class TagStore {
       tag.id,
       setTimeout(() => {
         this.tagMetadataRewriteTimers.delete(tag.id);
-        void this.rootStore.fileStore.rewriteMetadataForTagSubtree(tag);
+        void fileStore.rewriteMetadataForTagSubtree(tag);
       }, 1000),
     );
   }
