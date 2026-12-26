@@ -1,7 +1,7 @@
 {
   "name": "allusion",
   "productName": "Allusion",
-  "version": "1.15.1",
+  "version": "1.15.2",
   "packageManager": "pnpm@10.34.9",
   "description": "A tool for managing your visual library",
   "main": "build/main/main.js",
@@ -51,8 +51,9 @@
     "win": {
       "target": [
         "nsis",
-        "portable"
+        "zip"
       ],
+      "artifactName": "${productName}-${version}-win.${ext}",
       "extraResources": [
         "resources/exiftool/exiftool.exe",
         "resources/exiftool/.ExifTool_config"
@@ -64,10 +65,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "include": "resources/installer/installer.nsh"
-    },
-    "portable": {
-      "artifactName": "${productName}Portable.${version}.${ext}"
+      "include": "resources/installer/installer.nsh",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "files": [
       {
