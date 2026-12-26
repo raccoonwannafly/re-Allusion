@@ -11,12 +11,13 @@ export type ExtraPropertyValue = number | string;
 
 export type ExtraProperties = { [id: ID]: ExtraPropertyValue };
 
-// ToDo: Add an "exifTag" property to specify the corresponding EXIF tag each custom ExtraProperty targets.
-// This property should be made unique in Dexie to avoid duplicate mappings.
-// Additionally, define a set of default extraProperties.
-//
-// Currently, all extraProperties are written to a custom XMP tag: 'XMP-xmp:ExtraProperties'.
-// This tag stores a stringified object representing each extraProperty and its value assigned to a file.
+// Standard properties (Title, Subject, Rating, Comments, Authors, Date taken,
+// Program name, Date acquired, Copyright, Source URL; see STANDARD_EXTRA_PROPERTIES in common/fileMetadataSync.ts) map
+// by canonical name to standard metadata fields. All other extraProperties are
+// written to a custom XMP tag: 'XMP-xmp:ExtraProperties', which stores a
+// stringified object representing each extraProperty and its value.
+// ToDo: an "exifTag" column would make the mapping rename-proof; name-based
+// mapping is the minimal version (renaming a standard property unmaps it).
 export type ExtraPropertyDTO = {
   id: ID;
   type: ExtraPropertyType;

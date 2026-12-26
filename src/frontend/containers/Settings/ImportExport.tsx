@@ -14,7 +14,7 @@ import FileInput from 'src/frontend/components/FileInput';
 
 export const ImportExport = observer(() => {
   const rootStore = useStore();
-  const { fileStore, tagStore, exifTool } = rootStore;
+  const { fileStore, tagStore, exifTool, extraPropertyStore } = rootStore;
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [isConfirmingMetadataExport, setConfirmingMetadataExport] = useState(false);
   const [isConfirmingFileImport, setConfirmingFileImport] = useState<{
@@ -113,15 +113,23 @@ export const ImportExport = observer(() => {
       <div className="vstack">
         <Checkbox
           checked={exifTool.isFileSourceOfTruth}
-          onChange={(checked) => exifTool.setFileSourceOfTruth(checked)}
+          onChange={(checked) => {
+            exifTool.setFileSourceOfTruth(checked);
+            if (checked) {
+              void extraPropertyStore.ensureStandardExtraProperties();
+            }
+          }}
         >
           File is source of truth: sync tags with file metadata
         </Checkbox>
         <p>
-          When on, tags and extra properties are stored inside the image/video files themselves:
-          edits in Allusion are written into the file, and external edits to a file&apos;s embedded
-          metadata (e.g. by an AI tagger) are read back automatically. The database becomes a
-          disposable cache. Formats that cannot embed metadata keep their tags in Allusion only.
+          When on, tags and extra properties are stored inside the image/video files themselves
+          (Title, Subject, Rating, Comments, Authors, Date taken, Program name, Date acquired,
+          Copyright and Source URL use the standard fields Windows Explorer shows under Properties
+          &gt; Details): edits in Allusion are written into the file, and external edits to a
+          file&apos;s embedded metadata (e.g. by an AI tagger) are read back automatically. The
+          database becomes a disposable cache. Formats that cannot embed metadata keep their tags in
+          Allusion only.
           {fileStore.unsyncedMetadataCount > 0 &&
             ` ${fileStore.unsyncedMetadataCount} file(s) currently could not be synced.`}
         </p>

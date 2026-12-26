@@ -38,11 +38,16 @@ import { clamp } from 'common/core';
 import { RendererMessenger } from 'src/ipc/renderer';
 import { serializeDate } from 'src/backend/schemaTypes';
 import {
+  changedStandardFields,
+  encodeStandardProperties,
   extraPropertiesToJson,
   FileMetadataSnapshot,
+  mergeReadExtraProperties,
   metadataSignature,
+  normalizeExtraProperties,
   parseExtraPropertiesBlob,
   resolveTagPath,
+  STANDARD_EXTRA_PROPERTIES,
 } from 'common/fileMetadataSync';
 import type {
   TaggingServiceExtraPropertyDefinition,
@@ -124,8 +129,16 @@ class FileStore {
   /** Pending debounced metadata writes, keyed by file id (coalesced per file). */
   private metadataWriteQueue = new Map<
     ID,
-    { absolutePath: string; snapshot: FileMetadataSnapshot; timer: ReturnType<typeof setTimeout> }
+    {
+      absolutePath: string;
+      snapshot: FileMetadataSnapshot;
+      timer: ReturnType<typeof setTimeout>;
+      /** Standard fields to write even if unchanged vs baseline (migration/delete). */
+      standardFields: string[];
+    }
   >();
+  /** Last snapshot known to match the file; standard fields diff against it. */
+  private lastKnownMetadataSnapshot = new Map<ID, FileMetadataSnapshot>();
   /** Serializes all metadata reads/writes so they can never interleave per file. */
   private metadataSyncChain: Promise<void> = Promise.resolve();
   /** Last snapshot known to match the file on disk (or queued to be written). */
@@ -190,7 +203,7 @@ class FileStore {
   // ---------------------------------------------------------------------------
 
   get isFileMetadataSyncEnabled(): boolean {
-    return this.rootStore.exifTool?.isFileSourceOfTruth ?? false;
+    return this.rootStore.exifTool.isFileSourceOfTruth ?? false;
   }
 
   /** Explicit tags only: location tags are virtual and implied tags are derived. */
@@ -203,7 +216,7 @@ class FileStore {
       tagPaths: Array.from(file.tags)
         .filter((tag) => !tag.isLocationTag)
         .map((tag) => tag.cleanPath),
-      extraProperties,
+      extraProperties: normalizeExtraProperties(extraProperties),
     };
   }
 
@@ -220,18 +233,22 @@ class FileStore {
         const tag = this.rootStore.tagStore.get(id);
         return tag && !tag.isLocationTag ? [tag.cleanPath] : [];
       }),
-      extraProperties,
+      extraProperties: normalizeExtraProperties(extraProperties),
     };
   }
 
   /** Records the DB state as the baseline so unrelated saves don't rewrite files. */
   seedFileMetadataSignature(file: ClientFile): void {
     if (!this.lastKnownMetadataSignature.has(file.id)) {
-      this.lastKnownMetadataSignature.set(
-        file.id,
-        metadataSignature(this.snapshotFromClientFile(file)),
-      );
+      const snapshot = this.snapshotFromClientFile(file);
+      this.lastKnownMetadataSignature.set(file.id, metadataSignature(snapshot));
+      this.lastKnownMetadataSnapshot.set(file.id, snapshot);
     }
+  }
+
+  private recordKnownMetadata(id: ID, snapshot: FileMetadataSnapshot): void {
+    this.lastKnownMetadataSignature.set(id, metadataSignature(snapshot));
+    this.lastKnownMetadataSnapshot.set(id, snapshot);
   }
 
   /** Runs fn without queueing metadata writes (used when applying file -> DB). */
@@ -266,6 +283,7 @@ class FileStore {
     absolutePath: string,
     snapshot: FileMetadataSnapshot,
     force = false,
+    standardFields: string[] = [],
   ): void {
     if (!this.isFileMetadataSyncEnabled) {
       return;
@@ -282,13 +300,14 @@ class FileStore {
     const existing = this.metadataWriteQueue.get(fileId);
     if (existing) {
       clearTimeout(existing.timer);
+      standardFields = Array.from(new Set([...existing.standardFields, ...standardFields]));
     }
     // Debounce per file: bulk tagging coalesces into one write per file,
     // and the sync chain executes writes one at a time (single ExifTool).
     const timer = setTimeout(() => {
       void this.enqueueMetadataSync(() => this.executeMetadataWrite(fileId));
     }, 700);
-    this.metadataWriteQueue.set(fileId, { absolutePath, snapshot, timer });
+    this.metadataWriteQueue.set(fileId, { absolutePath, snapshot, timer, standardFields });
   }
 
   private async executeMetadataWrite(fileId: ID): Promise<void> {
@@ -298,11 +317,23 @@ class FileStore {
     }
     this.metadataWriteQueue.delete(fileId);
     try {
+      // Standard fields: write only those changed vs the last synced
+      // baseline (plus explicitly forced ones), so a tag-only edit never
+      // clears an externally-set Title/Subject/etc. not yet imported.
+      const baseline = this.lastKnownMetadataSnapshot.get(fileId);
+      const fieldsToWrite = Array.from(
+        new Set([
+          ...changedStandardFields(baseline?.extraProperties, entry.snapshot.extraProperties),
+          ...entry.standardFields,
+        ]),
+      );
       await this.rootStore.exifTool.writeTags(
         entry.absolutePath,
         entry.snapshot.tagPaths,
         extraPropertiesToJson(entry.snapshot.extraProperties),
+        encodeStandardProperties(entry.snapshot.extraProperties, fieldsToWrite),
       );
+      this.lastKnownMetadataSnapshot.set(fileId, entry.snapshot);
       this.unsyncedMetadataFiles.delete(fileId);
       runInAction(() => (this.unsyncedMetadataCount = this.unsyncedMetadataFiles.size));
       const stat = await fse.stat(entry.absolutePath).catch(() => undefined);
@@ -343,8 +374,9 @@ class FileStore {
         AppToaster.show(
           {
             message:
-              'Some files could not store tags in their metadata (unsupported format?). ' +
-              'Their tags are kept in Allusion only.',
+              'Some files could not store tags/properties in their metadata ' +
+              '(unsupported format, or an invalid value such as a malformed date?). ' +
+              'Their data is kept in Allusion only.',
             timeout: 6000,
             type: 'warning',
           },
@@ -406,18 +438,27 @@ class FileStore {
       return dto;
     }
     try {
-      const { tagHierarchies, extraPropertiesRaw } =
+      const { tagHierarchies, extraPropertiesRaw, standardProperties } =
         await this.rootStore.exifTool.readTagsAndExtraProperties(dto.absolutePath);
       const blob = parseExtraPropertiesBlob(extraPropertiesRaw);
+      const merged = mergeReadExtraProperties({}, blob, standardProperties);
       const { tags, extraProperties } = await this.withMetadataResolveLock(async () => ({
         tags: await this.resolveTagHierarchies(tagHierarchies),
-        extraProperties: blob ? await this.resolveExtraProperties(blob) : {},
+        extraProperties: await this.resolveExtraProperties(merged.extraProperties),
       }));
       const enriched = { ...dto, tags: tags.map((t) => t.id), extraProperties };
-      this.lastKnownMetadataSignature.set(
-        dto.id,
-        metadataSignature(this.snapshotFromDTO(enriched)),
-      );
+      const snapshot = this.snapshotFromDTO(enriched);
+      this.recordKnownMetadata(dto.id, snapshot);
+      if (merged.migrateStandardFields.length > 0) {
+        // Legacy blob held standard values; move them into standard fields.
+        this.queueMetadataSnapshot(
+          dto.id,
+          dto.absolutePath,
+          snapshot,
+          true,
+          merged.migrateStandardFields,
+        );
+      }
       return enriched;
     } catch (e) {
       console.error('Could not read embedded metadata for new file', dto.absolutePath, e);
@@ -456,29 +497,41 @@ class FileStore {
       }
       let tagHierarchies: string[][];
       let blob: Record<string, ExtraPropertyValue> | undefined;
+      let standardProperties: Record<string, ExtraPropertyValue>;
       try {
         const read = await this.rootStore.exifTool.readTagsAndExtraProperties(dto.absolutePath);
         tagHierarchies = read.tagHierarchies;
         blob = parseExtraPropertiesBlob(read.extraPropertiesRaw);
+        standardProperties = read.standardProperties;
       } catch (e) {
         console.error('Could not read embedded metadata', dto.absolutePath, e);
         return false;
       }
       const loaded = this.get(dto.id);
       const current = loaded ? this.snapshotFromClientFile(loaded) : this.snapshotFromDTO(dto);
+      // File wins: standard fields absent in file are removed in app;
+      // unmapped properties follow the blob (absent blob = leave alone).
+      const merged = mergeReadExtraProperties(current.extraProperties, blob, standardProperties);
       const desired: FileMetadataSnapshot = {
         tagPaths: tagHierarchies,
-        // Absent blob = leave properties alone; present-but-empty = clear.
-        extraProperties: blob ?? current.extraProperties,
+        extraProperties: merged.extraProperties,
       };
       const desiredSignature = metadataSignature(desired);
       if (desiredSignature === metadataSignature(current)) {
-        this.lastKnownMetadataSignature.set(dto.id, desiredSignature);
+        this.recordKnownMetadata(dto.id, desired);
+        if (merged.migrateStandardFields.length > 0) {
+          this.queueMetadataSnapshot(
+            dto.id,
+            dto.absolutePath,
+            desired,
+            true,
+            merged.migrateStandardFields,
+          );
+        }
         return false;
       }
       const desiredTags = await this.resolveTagHierarchies(desired.tagPaths);
-      const desiredExtraProperties =
-        blob !== undefined ? await this.resolveExtraProperties(blob) : dto.extraProperties;
+      const desiredExtraProperties = await this.resolveExtraProperties(desired.extraProperties);
       const stat = await fse.stat(dto.absolutePath).catch(() => undefined);
       const newDTO: FileDTO = {
         ...dto,
@@ -502,17 +555,15 @@ class FileStore {
           for (const tag of desiredTags) {
             loaded.addTag(tag);
           }
-          if (blob !== undefined) {
-            for (const ep of Array.from(loaded.extraProperties.keys())) {
-              if (!(ep.id in desiredExtraProperties)) {
-                loaded.removeExtraProperty(ep);
-              }
+          for (const ep of Array.from(loaded.extraProperties.keys())) {
+            if (!(ep.id in desiredExtraProperties)) {
+              loaded.removeExtraProperty(ep);
             }
-            for (const [id, value] of Object.entries(desiredExtraProperties)) {
-              const ep = this.rootStore.extraPropertyStore.get(id);
-              if (ep) {
-                loaded.setExtraProperty(ep, value);
-              }
+          }
+          for (const [id, value] of Object.entries(desiredExtraProperties)) {
+            const ep = this.rootStore.extraPropertyStore.get(id);
+            if (ep) {
+              loaded.setExtraProperty(ep, value);
             }
           }
         });
@@ -521,7 +572,16 @@ class FileStore {
         this.rootStore.tagStore.setFileCountDirty(tag);
       }
       this.setDirtyUntaggedFiles(true);
-      this.lastKnownMetadataSignature.set(dto.id, desiredSignature);
+      this.recordKnownMetadata(dto.id, desired);
+      if (merged.migrateStandardFields.length > 0) {
+        this.queueMetadataSnapshot(
+          dto.id,
+          dto.absolutePath,
+          desired,
+          true,
+          merged.migrateStandardFields,
+        );
+      }
       console.info(`${LOG_SCOPE} metadata-sync:applied-external`, {
         path: dto.absolutePath,
         tags: desired.tagPaths.length,
@@ -596,6 +656,7 @@ class FileStore {
   queueMetadataRewrites(
     dtos: FileDTO[],
     transform?: (dto: FileDTO, snapshot: FileMetadataSnapshot) => FileMetadataSnapshot,
+    standardFields: string[] = [],
   ): void {
     if (!this.isFileMetadataSyncEnabled) {
       return;
@@ -607,6 +668,7 @@ class FileStore {
         dto.absolutePath,
         transform ? transform(dto, snapshot) : snapshot,
         true,
+        standardFields,
       );
     }
   }
@@ -687,12 +749,13 @@ class FileStore {
         showProgressToaster();
         const file = files[i];
         try {
-          const { tagHierarchies, extraPropertiesRaw } =
+          const { tagHierarchies, extraPropertiesRaw, standardProperties } =
             await this.rootStore.exifTool.readTagsAndExtraProperties(file.absolutePath);
           // Hierarchy-correct matching: Animals|Cat and Vehicles|Cat stay distinct.
           const tags = await this.resolveTagHierarchies(tagHierarchies);
           const blob = parseExtraPropertiesBlob(extraPropertiesRaw);
-          const extraProperties = blob ? await this.resolveExtraProperties(blob) : {};
+          const merged = mergeReadExtraProperties({}, blob, standardProperties);
+          const extraProperties = await this.resolveExtraProperties(merged.extraProperties);
           await this.withMetadataWritesSuppressed(async () => {
             file.addTags(tags);
             for (const [id, value] of Object.entries(extraProperties)) {
@@ -702,6 +765,7 @@ class FileStore {
               }
             }
           });
+          this.recordKnownMetadata(file.id, this.snapshotFromClientFile(file));
         } catch (e) {
           console.error('Could not import tags for', file.absolutePath, e);
         }
@@ -796,8 +860,13 @@ class FileStore {
             absolutePath,
             snapshot.tagPaths,
             extraPropertiesToJson(snapshot.extraProperties),
+            // Explicit export overwrites standard fields too (incl. clears).
+            encodeStandardProperties(
+              snapshot.extraProperties,
+              STANDARD_EXTRA_PROPERTIES.map((def) => def.name),
+            ),
           );
-          this.lastKnownMetadataSignature.set(id, metadataSignature(snapshot));
+          this.recordKnownMetadata(id, snapshot);
           this.unsyncedMetadataFiles.delete(id);
           runInAction(() => (this.unsyncedMetadataCount = this.unsyncedMetadataFiles.size));
         } catch (e) {

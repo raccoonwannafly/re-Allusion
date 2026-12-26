@@ -5,6 +5,7 @@ import { generateId, ID } from '../../api/id';
 import { ClientExtraProperty } from '../entities/ExtraProperty';
 import RootStore from './RootStore';
 import { ClientFile } from '../entities/File';
+import { STANDARD_EXTRA_PROPERTIES, standardExtraPropertyName } from 'common/fileMetadataSync';
 
 const TAGGING_EXTRA_PROPERTY_TEXT_MAX_LENGTH = 500;
 
@@ -39,8 +40,11 @@ class ExtraPropertyStore {
   private extraPropertyRewriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** File-as-truth: after a rename, the JSON key in affected files is stale. */
-  scheduleExtraPropertyMetadataRewrite(extraProperty: ClientExtraProperty): void {
-    if (!this.rootStore.fileStore?.isFileMetadataSyncEnabled) {
+  scheduleExtraPropertyMetadataRewrite(
+    extraProperty: ClientExtraProperty,
+    previousName?: string,
+  ): void {
+    if (!this.rootStore.fileStore.isFileMetadataSyncEnabled) {
       return;
     }
     const existing = this.extraPropertyRewriteTimers.get(extraProperty.id);
@@ -55,7 +59,16 @@ class ExtraPropertyStore {
           const dtos = await this.rootStore.fileStore.collectFilesWithExtraProperty(
             extraProperty.id,
           );
-          this.rootStore.fileStore.queueMetadataRewrites(dtos);
+          // Renaming to/from a standard name moves the value between the
+          // standard field and the blob; force those fields to be written.
+          const standardFields = Array.from(
+            new Set(
+              [previousName, extraProperty.name]
+                .map((name) => (name ? standardExtraPropertyName(name) : undefined))
+                .filter((name): name is string => name !== undefined),
+            ),
+          );
+          this.rootStore.fileStore.queueMetadataRewrites(dtos, undefined, standardFields);
         })().catch((e) => console.error('Could not queue extra-property rewrites', e));
       }, 1000),
     );
@@ -69,6 +82,9 @@ class ExtraPropertyStore {
         this.extraPropertiesMap.set(extraProperty.id, extraProperty);
       }
       this.isInitialized = true;
+      if (this.rootStore.exifTool.isFileSourceOfTruth) {
+        await this.ensureStandardExtraProperties();
+      }
     } catch (err) {
       console.log('Could not load extraProperties', err);
     }
@@ -80,7 +96,10 @@ class ExtraPropertyStore {
 
   @action getByNameAndType(name: string, type: ExtraPropertyType): ClientExtraProperty | undefined {
     for (const [, extraProperty] of this.extraPropertiesMap) {
-      if (extraProperty.name === name && extraProperty.type === type) {
+      if (
+        extraProperty.name.trim().toLowerCase() === name.trim().toLowerCase() &&
+        extraProperty.type === type
+      ) {
         return extraProperty;
       }
     }
@@ -111,6 +130,21 @@ class ExtraPropertyStore {
     return this.count === 0;
   }
 
+  /**
+   * Creates the predefined standard properties (Title, Subject, Rating,
+   * Comments, Authors, Copyright, Source URL) that map to Windows
+   * Description metadata fields. Idempotent: an existing same-name
+   * (case-insensitive), same-type property is reused, never duplicated.
+   */
+  async ensureStandardExtraProperties(): Promise<void> {
+    for (const def of STANDARD_EXTRA_PROPERTIES) {
+      const type = def.type === 'number' ? ExtraPropertyType.number : ExtraPropertyType.text;
+      if (!this.getByNameAndType(def.name, type)) {
+        await this.createExtraProperty(def.name, type);
+      }
+    }
+  }
+
   @action.bound async createExtraProperty(
     propertyName: string,
     type: ExtraPropertyType,
@@ -131,8 +165,10 @@ class ExtraPropertyStore {
     this.rootStore.uiStore.removeTaggingServiceExtraProperty(extraProperty.id);
     extraProperty.dispose();
     await this.backend.removeExtraProperties([extraProperty.id]);
-    // Snapshots recomputed now exclude the deleted property, clearing it in files.
-    fileStore.queueMetadataRewrites(affectedFiles);
+    // Snapshots recomputed now exclude the deleted property, clearing it in
+    // files; a deleted standard property must also clear its standard field.
+    const canonical = standardExtraPropertyName(extraProperty.name);
+    fileStore.queueMetadataRewrites(affectedFiles, undefined, canonical ? [canonical] : []);
     fileStore.refetch();
   }
 

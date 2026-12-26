@@ -44,8 +44,9 @@ export class ClientExtraProperty {
 
   @action.bound rename(name: string): void {
     if (this.name !== name) {
+      const previousName = this.name;
       this.name = name;
-      this.store.scheduleExtraPropertyMetadataRewrite(this);
+      this.store.scheduleExtraPropertyMetadataRewrite(this, previousName);
     }
   }
 

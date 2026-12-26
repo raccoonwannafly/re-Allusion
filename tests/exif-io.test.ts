@@ -21,26 +21,30 @@ jest.mock('node-exiftool', () => {
     return { data: null, error: '1 image files updated' };
   });
 
+  const readMetadata = jest.fn();
   return {
     __esModule: true,
     default: {
       ExiftoolProcess: jest.fn().mockImplementation(() => ({
         writeMetadata,
-        readMetadata: jest.fn(),
+        readMetadata,
         _open: false,
       })),
       writeMetadataMock: writeMetadata,
+      readMetadataMock: readMetadata,
       getCapturedContents: () => capturedContents,
     },
   };
 });
 
 const writeMetadata = (exiftool as any).writeMetadataMock as jest.Mock;
+const readMetadata = (exiftool as any).readMetadataMock as jest.Mock;
 const getCapturedContents = (exiftool as any).getCapturedContents as () => Record<string, string[]>;
 
 describe('ExifIO safe metadata writes', () => {
   beforeEach(() => {
     writeMetadata.mockClear();
+    readMetadata.mockClear();
   });
 
   it('writes markdown tags and extra properties through temporary files when needed', async () => {
@@ -141,5 +145,49 @@ describe('ExifIO safe metadata writes', () => {
 
     expect(writeMetadata).toHaveBeenCalledTimes(1);
     expect(getCapturedContents()['ImageDescription']).toEqual(['line 1\nline 2']);
+  });
+});
+
+describe('ExifIO standard properties', () => {
+  beforeEach(() => {
+    writeMetadata.mockClear();
+    readMetadata.mockClear();
+  });
+
+  it('passes standard metadata through writeTags', async () => {
+    const exifIO = new ExifIO();
+    await exifIO.writeTags('/tmp/photo.jpg', [['Cat']], '{"Custom":"x"}', {
+      'XMP-dc:Title': 'Hi',
+      XPTitle: 'Hi',
+      'XMP-xmp:Rating': 4,
+    });
+    const data = writeMetadata.mock.calls[0][1];
+    expect(data['XMP-dc:Title']).toBe('Hi');
+    expect(data['XPTitle']).toBe('Hi');
+    expect(data['XMP-xmp:Rating']).toBe(4);
+    expect(data['XMP-xmp:ExtraProperties']).toBe('{"Custom":"x"}');
+  });
+
+  it('reads tags, blob and standard properties from a grouped entry', async () => {
+    readMetadata.mockResolvedValueOnce({
+      error: null,
+      data: [
+        {
+          'XMP-lr:HierarchicalSubject': ['Animals|Cat'],
+          'XMP-dc:Subject': ['Cat'],
+          'IPTC:Keywords': ['Cat'],
+          'XMP-xmp:ExtraProperties': '{"Custom":"x"}',
+          'XMP-dc:Title': 'Hi',
+          'IFD0:Rating': 3,
+          'XMP-dc:Creator': ['Alice', 'Bob'],
+        },
+      ],
+    });
+    const exifIO = new ExifIO();
+    const read = await exifIO.readTagsAndExtraProperties('/tmp/photo.jpg');
+    expect(read.tagHierarchies).toEqual([['Animals', 'Cat']]);
+    expect(read.extraPropertiesRaw).toBe('{"Custom":"x"}');
+    expect(read.standardProperties).toEqual({ Title: 'Hi', Rating: 3, Authors: 'Alice; Bob' });
+    expect(readMetadata.mock.calls[0][1]).toContain('G1');
   });
 });

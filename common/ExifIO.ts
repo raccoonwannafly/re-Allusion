@@ -47,7 +47,13 @@ import { action, makeObservable, observable, runInAction } from 'mobx';
 import exiftool from 'node-exiftool';
 import { IS_WIN } from './process';
 import { getExtraResourcePath } from './fs';
-import { normalizeTagPaths } from './fileMetadataSync';
+import {
+  decodeStandardProperties,
+  normalizeTagPaths,
+  STANDARD_METADATA_READ_TAGS,
+  StandardMetadata,
+} from './fileMetadataSync';
+import { ExtraPropertyValue } from 'src/api/extraProperty';
 // Namespace imports keep these Node builtins working under both webpack and CommonJS (Jest)
 import * as os from 'os';
 import * as path from 'path';
@@ -191,14 +197,20 @@ class ExifIO {
    * Reads tag hierarchies and the raw ExtraProperties blob in one ExifTool
    * call. extraPropertiesRaw is undefined when the field is absent.
    */
-  async readTagsAndExtraProperties(
-    filepath: string,
-  ): Promise<{ tagHierarchies: string[][]; extraPropertiesRaw: string | undefined }> {
+  async readTagsAndExtraProperties(filepath: string): Promise<{
+    tagHierarchies: string[][];
+    extraPropertiesRaw: string | undefined;
+    standardProperties: Record<string, ExtraPropertyValue>;
+  }> {
+    // G1 group names keep synonymous fields apart (XMP-xmp:Rating vs
+    // IFD0:Rating) so decodeStandardProperties can apply its priority order.
     const metadata = await ep.readMetadata(filepath, [
+      'G1',
       'HierarchicalSubject',
       'Subject',
       'Keywords',
       'XMP-xmp:ExtraProperties',
+      ...STANDARD_METADATA_READ_TAGS,
       ...this.extraArgs,
     ]);
     if (metadata.error || !metadata.data?.[0]) {
@@ -207,10 +219,15 @@ class ExifIO {
     const entry = metadata.data[0];
     return {
       tagHierarchies: ExifIO.convertMetadataToHierarchy(
-        entry,
+        {
+          HierarchicalSubject: entry['XMP-lr:HierarchicalSubject'] ?? entry.HierarchicalSubject,
+          Subject: entry['XMP-dc:Subject'] ?? entry.Subject,
+          Keywords: entry['IPTC:Keywords'] ?? entry.Keywords,
+        },
         runInAction(() => this.hierarchicalSeparator),
       ),
-      extraPropertiesRaw: entry.ExtraProperties ?? undefined,
+      extraPropertiesRaw: entry['XMP-xmp:ExtraProperties'] ?? entry.ExtraProperties ?? undefined,
+      standardProperties: decodeStandardProperties(entry),
     };
   }
 
@@ -318,6 +335,7 @@ class ExifIO {
     filepath: string,
     tagNameHierarchy: string[][],
     extraPropertiesJson: string,
+    standardMetadata: StandardMetadata = {},
   ): Promise<void> {
     // TODO: Could also write the meta-metadata, e.g.:
     // History Action                  : saved
@@ -355,6 +373,7 @@ class ExifIO {
         Keywords: subject.length > 0 ? subject : '',
         // History: {},
         'XMP-xmp:ExtraProperties': extraPropertiesJson,
+        ...standardMetadata,
       },
       args,
     );
