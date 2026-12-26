@@ -1,7 +1,7 @@
 {
   "name": "allusion",
   "productName": "Allusion",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "packageManager": "pnpm@10.34.9",
   "description": "A tool for managing your visual library",
   "main": "build/main/main.js",
@@ -90,14 +90,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/raccoonwannafly/Allusion.git"
+    "url": "git+https://github.com/raccoonwannafly/re-Allusion.git"
   },
   "author": "Allusion-App",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/raccoonwannafly/Allusion/issues"
+    "url": "https://github.com/raccoonwannafly/re-Allusion/issues"
   },
-  "homepage": "https://github.com/raccoonwannafly/Allusion#readme",
+  "homepage": "https://github.com/raccoonwannafly/re-Allusion#readme",
   "devDependencies": {
     "@floating-ui/core": "^1.2.1",
     "@floating-ui/react-dom": "^1.3.0",
