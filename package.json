@@ -90,14 +90,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/RafaUC/Allusion.git"
+    "url": "git+https://github.com/raccoonwannafly/Allusion.git"
   },
   "author": "Allusion-App",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/RafaUC/Allusion/issues"
+    "url": "https://github.com/raccoonwannafly/Allusion/issues"
   },
-  "homepage": "https://github.com/RafaUC/Allusion/Allusion#readme",
+  "homepage": "https://github.com/raccoonwannafly/Allusion#readme",
   "devDependencies": {
     "@floating-ui/core": "^1.2.1",
     "@floating-ui/react-dom": "^1.3.0",
