@@ -5,7 +5,7 @@ import SysPath from 'path';
 import React, { useEffect, useState } from 'react';
 import { AppToaster } from 'src/frontend/components/Toaster';
 import { RendererMessenger } from 'src/ipc/renderer';
-import { Button, ButtonGroup, IconSet } from 'widgets';
+import { Button, ButtonGroup, Checkbox, IconSet } from 'widgets';
 import { Callout } from 'widgets/notifications';
 import { Alert, DialogButton } from 'widgets/popovers';
 import { useStore } from '../../contexts/StoreContext';
@@ -111,6 +111,20 @@ export const ImportExport = observer(() => {
         .
       </Callout>
       <div className="vstack">
+        <Checkbox
+          checked={exifTool.isFileSourceOfTruth}
+          onChange={(checked) => exifTool.setFileSourceOfTruth(checked)}
+        >
+          File is source of truth: sync tags with file metadata
+        </Checkbox>
+        <p>
+          When on, tags and extra properties are stored inside the image/video files themselves:
+          edits in Allusion are written into the file, and external edits to a file&apos;s embedded
+          metadata (e.g. by an AI tagger) are read back automatically. The database becomes a
+          disposable cache. Formats that cannot embed metadata keep their tags in Allusion only.
+          {fileStore.unsyncedMetadataCount > 0 &&
+            ` ${fileStore.unsyncedMetadataCount} file(s) currently could not be synced.`}
+        </p>
         <label>
           Hierarchical separator
           <select

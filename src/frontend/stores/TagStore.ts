@@ -27,6 +27,28 @@ class TagStore {
   @observable fileCountsInitialized = false;
 
   debouncedSetDirtyTagsFileCountDirty: () => void;
+  private tagMetadataRewriteTimers = new Map<ID, ReturnType<typeof setTimeout>>();
+
+  /**
+   * File-as-truth: after a tag rename/move, the hierarchy paths embedded
+   * in affected files are stale; queue rewrites (debounced per tag).
+   */
+  scheduleTagMetadataRewrite(tag: ClientTag): void {
+    if (tag.isLocationTag || !this.rootStore.fileStore?.isFileMetadataSyncEnabled) {
+      return;
+    }
+    const existing = this.tagMetadataRewriteTimers.get(tag.id);
+    if (existing) {
+      clearTimeout(existing);
+    }
+    this.tagMetadataRewriteTimers.set(
+      tag.id,
+      setTimeout(() => {
+        this.tagMetadataRewriteTimers.delete(tag.id);
+        void this.rootStore.fileStore.rewriteMetadataForTagSubtree(tag);
+      }, 1000),
+    );
+  }
 
   constructor(backend: DataStorage, rootStore: RootStore) {
     this.backend = backend;
@@ -322,6 +344,11 @@ class TagStore {
       tagGraph,
     } = this;
     const ids: ID[] = [];
+    // File-as-truth: collect affected files before the association is gone.
+    const subtreeIds = Array.from(tag.getSubTree(), (t) => t.id);
+    const affectedFiles = fileStore.isFileMetadataSyncEnabled
+      ? await fileStore.collectFilesWithExplicitTags(subtreeIds, tag.id)
+      : [];
     tag.parent.subTags.remove(tag);
     for (const t of tag.impliedByTags.slice()) {
       t.removeImpliedTag(tag);
@@ -337,6 +364,8 @@ class TagStore {
     }
     await this.backend.removeTags(ids);
     uiStore.clearTagClipboard();
+    // Snapshots recomputed now exclude the deleted tags, clearing them in files.
+    fileStore.queueMetadataRewrites(affectedFiles);
     fileStore.refetch();
   }
 
@@ -362,10 +391,18 @@ class TagStore {
       }
       return ids.splice(0, ids.length);
     });
+    const affectedFiles: FileDTO[] = [];
+    if (fileStore.isFileMetadataSyncEnabled) {
+      for (const tag of tags) {
+        const subtreeIds = Array.from(tag.getSubTree(), (t) => t.id);
+        affectedFiles.push(...(await fileStore.collectFilesWithExplicitTags(subtreeIds, tag.id)));
+      }
+    }
     for (const tag of tags) {
       await this.backend.removeTags(remove(tag));
     }
     uiStore.clearTagClipboard();
+    fileStore.queueMetadataRewrites(affectedFiles);
     fileStore.refetch();
   }
 
@@ -378,6 +415,10 @@ class TagStore {
     if (tagToBeRemoved.subTags.length > 0) {
       throw new Error('Merging a tag with sub-tags is currently not supported.');
     }
+    const { fileStore } = this.rootStore;
+    const affectedFiles = fileStore.isFileMetadataSyncEnabled
+      ? await fileStore.collectFilesWithExplicitTags([tagToBeRemoved.id], tagToBeRemoved.id)
+      : [];
     if (addRemovedAsAliases) {
       tagToMergeWith.addAlias(tagToBeRemoved.name);
       for (const alias of tagToBeRemoved.aliases) {
@@ -397,6 +438,11 @@ class TagStore {
     this.tagGraph.delete(tagToBeRemoved.id);
     tagToBeRemoved.parent.subTags.remove(tagToBeRemoved);
     await this.backend.mergeTags(tagToBeRemoved.id, tagToMergeWith.id);
+    fileStore.queueMetadataRewrites(affectedFiles, (dto, snapshot) =>
+      dto.tags.includes(tagToBeRemoved.id)
+        ? { ...snapshot, tagPaths: [...snapshot.tagPaths, tagToMergeWith.cleanPath] }
+        : snapshot,
+    );
     this.rootStore.fileStore.refetch();
   }
 

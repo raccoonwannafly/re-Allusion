@@ -43,7 +43,10 @@ export class ClientExtraProperty {
   }
 
   @action.bound rename(name: string): void {
-    this.name = name;
+    if (this.name !== name) {
+      this.name = name;
+      this.store.scheduleExtraPropertyMetadataRewrite(this);
+    }
   }
 
   async delete(): Promise<void> {

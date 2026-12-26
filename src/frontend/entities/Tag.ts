@@ -348,7 +348,10 @@ export class ClientTag {
   }
 
   @action.bound rename(name: string): void {
-    this.name = name;
+    if (this.name !== name) {
+      this.name = name;
+      this.store.scheduleTagMetadataRewrite(this);
+    }
   }
 
   @action.bound setDescription(value: string): void {
@@ -479,6 +482,8 @@ export class ClientTag {
         this.subTags.push(tag);
       }
       tag.setParent(this);
+      // Hierarchy path changed: embedded paths in affected files are stale.
+      this.store.scheduleTagMetadataRewrite(tag);
     }
     return true;
   }

@@ -420,14 +420,21 @@ class LocationStore {
         foundNewFiles = true; // Set a flag to trigger a refetch
       }
 
-      // For createdFiles without a match, insert them in the DB as new files
+      // For createdFiles without a match, insert them in the DB as new files.
+      // File-as-truth: their embedded tags/extra properties become their state.
       const newFiles = createdFiles.filter((cf) => !foundCreatedMatches.includes(cf));
       if (newFiles.length) {
         console.info(`${LOG_SCOPE} compare:new-files-detected`, {
           locationId: location.id,
           count: newFiles.length,
         });
-        await this.backend.createFilesFromPath(location.path, newFiles);
+        const enrichedFiles = await promiseAllLimit(
+          newFiles.map(
+            (newFile) => () => this.rootStore.fileStore.enrichNewFileFromMetadata(newFile),
+          ),
+          8,
+        );
+        await this.backend.createFilesFromPath(location.path, enrichedFiles);
       }
 
       // Check adn update all metadata in files that have changed on disk
@@ -470,12 +477,32 @@ class LocationStore {
   @action async updateChangedFiles(
     dbFiles: FileDTO[],
     diskFileMap: Map<string, FileStats>,
+    syncMetadata = true,
   ): Promise<number> {
     // Also update files that have changed, e.g. when overwriting a file (with same filename)
     // --> update metadata (resolution, size) and recreate thumbnail
     // This can be accomplished by comparing the dateLastIndexed of the file in DB to dateModified of the file on disk
     const updatedFiles: FileDTO[] = [];
     const thumbnailDirectory = runInAction(() => this.rootStore.uiStore.thumbnailDirectory);
+    // File-as-truth: files whose size/mtime changed on disk may have been
+    // re-tagged externally; re-read their embedded metadata (file wins).
+    // Signature comparison inside makes our own writes a no-op.
+    if (syncMetadata && this.rootStore.fileStore.isFileMetadataSyncEnabled) {
+      for (const dbFile of dbFiles) {
+        const diskFile = diskFileMap.get(dbFile.absolutePath);
+        if (
+          diskFile &&
+          (diskFile.size !== dbFile.size ||
+            diskFile.dateModified.getTime() !== dbFile.dateModifiedOS.getTime() ||
+            diskFile.ino !== dbFile.ino)
+        ) {
+          await this.rootStore.fileStore.syncFileMetadataFromDisk(dbFile, {
+            size: diskFile.size,
+            mtimeMs: diskFile.dateModified.getTime(),
+          });
+        }
+      }
+    }
     for (const dbFile of dbFiles) {
       const diskFile = diskFileMap.get(dbFile.absolutePath);
       if (
@@ -778,7 +805,8 @@ class LocationStore {
         new Map<string, FileStats>([[fileStats.absolutePath, fileStats]]),
       );
     } else {
-      await this.backend.createFilesFromPath(fileStats.absolutePath, [file]);
+      const enriched = await this.rootStore.fileStore.enrichNewFileFromMetadata(file);
+      await this.backend.createFilesFromPath(fileStats.absolutePath, [enriched]);
       fileStore.setDirtyTotalFiles(true);
       fileStore.setDirtyUntaggedFiles(true);
       console.info(`${LOG_SCOPE} add-file:new-file-created`, {
@@ -814,7 +842,21 @@ class LocationStore {
       const updatedCount = await this.updateChangedFiles(
         dbMatchOverwrites,
         new Map<string, FileStats>(fileStats.map((fs) => [fs.absolutePath, fs])),
+        false, // metadata sync for these files happens right below
       );
+      // File-as-truth: the watcher saw a change; check embedded metadata
+      // even if the size/mtime heuristic above decided nothing else changed
+      // (e.g. an external tagger preserved the mtime).
+      if (fileStore.isFileMetadataSyncEnabled) {
+        const statsByPath = new Map(fileStats.map((fs) => [fs.absolutePath, fs]));
+        for (const dto of dbMatchOverwrites) {
+          const stats = statsByPath.get(dto.absolutePath);
+          await fileStore.syncFileMetadataFromDisk(
+            dto,
+            stats ? { size: stats.size, mtimeMs: stats.dateModified.getTime() } : undefined,
+          );
+        }
+      }
       console.info(`${LOG_SCOPE} update-files:update-batch-processed`, {
         requestedUpdates: fileStats.length,
         matchedDbFiles: dbMatchOverwrites.length,

@@ -19,6 +19,7 @@ import { AppToaster, IToastProps } from '../components/Toaster';
 import { ClientFile, mergeMovedFile } from '../entities/File';
 import { ClientLocation } from '../entities/Location';
 import {
+  ClientExtraPropertySearchCriteria,
   ClientFileSearchCriteria,
   ClientStringSearchCriteria,
   ClientTagSearchCriteria,
@@ -36,6 +37,13 @@ import { InheritedTagsVisibilityModeType } from './UiStore';
 import { clamp } from 'common/core';
 import { RendererMessenger } from 'src/ipc/renderer';
 import { serializeDate } from 'src/backend/schemaTypes';
+import {
+  extraPropertiesToJson,
+  FileMetadataSnapshot,
+  metadataSignature,
+  parseExtraPropertiesBlob,
+  resolveTagPath,
+} from 'common/fileMetadataSync';
 import type {
   TaggingServiceExtraPropertyDefinition,
   TaggingServiceExtraPropertyValues,
@@ -111,6 +119,26 @@ class FileStore {
 
   private filesToSave: Map<ID, FileDTO> = new Map();
   private pendingSaves: number = 0;
+
+  // --- File-as-source-of-truth metadata sync state ---
+  /** Pending debounced metadata writes, keyed by file id (coalesced per file). */
+  private metadataWriteQueue = new Map<
+    ID,
+    { absolutePath: string; snapshot: FileMetadataSnapshot; timer: ReturnType<typeof setTimeout> }
+  >();
+  /** Serializes all metadata reads/writes so they can never interleave per file. */
+  private metadataSyncChain: Promise<void> = Promise.resolve();
+  /** Last snapshot known to match the file on disk (or queued to be written). */
+  private lastKnownMetadataSignature = new Map<ID, string>();
+  /** Files whose last metadata write failed (e.g. format cannot embed XMP). */
+  private unsyncedMetadataFiles = new Map<ID, FileMetadataSnapshot>();
+  @observable unsyncedMetadataCount = 0;
+  /** Stat of each file right after our own write, to ignore our watcher events. */
+  private lastMetadataWriteStat = new Map<string, { size: number; mtimeMs: number }>();
+  private metadataWriteSuppression = 0;
+  /** Serializes tag/property creation so parallel reads can't duplicate nodes. */
+  private metadataResolveChain: Promise<void> = Promise.resolve();
+  private lastMetadataErrorToast = 0;
   @observable isSaving: boolean = false;
   isTaggingWithService: boolean = false;
   /** The origin of the current files that are shown */
@@ -150,6 +178,451 @@ class FileStore {
     this.debouncedRefetch = debounce(this.refetch, 1600).bind(this);
     this.debouncedSaveFilesToSave = debounce(this.saveFilesToSave, 200).bind(this);
     // reaction to keep updated properties "related" to fileList
+  }
+
+  // ---------------------------------------------------------------------------
+  // File-as-source-of-truth metadata sync
+  //
+  // When enabled (Settings > Import/Export, default on), the media file is
+  // the source of truth for tags + extra properties and the DB is a cache:
+  // in-app edits are written into the file, external edits (e.g. an AI
+  // tagger writing embedded XMP) are read back and replace the DB state.
+  // ---------------------------------------------------------------------------
+
+  get isFileMetadataSyncEnabled(): boolean {
+    return this.rootStore.exifTool?.isFileSourceOfTruth ?? false;
+  }
+
+  /** Explicit tags only: location tags are virtual and implied tags are derived. */
+  private snapshotFromClientFile(file: ClientFile): FileMetadataSnapshot {
+    const extraProperties: Record<string, ExtraPropertyValue> = {};
+    for (const [ep, value] of file.extraProperties) {
+      extraProperties[ep.name] = value;
+    }
+    return {
+      tagPaths: Array.from(file.tags)
+        .filter((tag) => !tag.isLocationTag)
+        .map((tag) => tag.cleanPath),
+      extraProperties,
+    };
+  }
+
+  private snapshotFromDTO(dto: FileDTO): FileMetadataSnapshot {
+    const extraProperties: Record<string, ExtraPropertyValue> = {};
+    for (const [id, value] of Object.entries(dto.extraProperties)) {
+      const ep = this.rootStore.extraPropertyStore.get(id);
+      if (ep) {
+        extraProperties[ep.name] = value;
+      }
+    }
+    return {
+      tagPaths: dto.tags.flatMap((id) => {
+        const tag = this.rootStore.tagStore.get(id);
+        return tag && !tag.isLocationTag ? [tag.cleanPath] : [];
+      }),
+      extraProperties,
+    };
+  }
+
+  /** Records the DB state as the baseline so unrelated saves don't rewrite files. */
+  seedFileMetadataSignature(file: ClientFile): void {
+    if (!this.lastKnownMetadataSignature.has(file.id)) {
+      this.lastKnownMetadataSignature.set(
+        file.id,
+        metadataSignature(this.snapshotFromClientFile(file)),
+      );
+    }
+  }
+
+  /** Runs fn without queueing metadata writes (used when applying file -> DB). */
+  private async withMetadataWritesSuppressed<T>(fn: () => Promise<T>): Promise<T> {
+    this.metadataWriteSuppression++;
+    try {
+      return await fn();
+    } finally {
+      this.metadataWriteSuppression--;
+    }
+  }
+
+  private enqueueMetadataSync<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.metadataSyncChain.then(task, task);
+    this.metadataSyncChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Called by ClientFile whenever its tags/extra properties change in-app. */
+  queueFileMetadataWrite(file: ClientFile): void {
+    if (this.metadataWriteSuppression > 0 || !this.isFileMetadataSyncEnabled) {
+      return;
+    }
+    this.queueMetadataSnapshot(file.id, file.absolutePath, this.snapshotFromClientFile(file));
+  }
+
+  queueMetadataSnapshot(
+    fileId: ID,
+    absolutePath: string,
+    snapshot: FileMetadataSnapshot,
+    force = false,
+  ): void {
+    if (!this.isFileMetadataSyncEnabled) {
+      return;
+    }
+    const signature = metadataSignature(snapshot);
+    if (
+      !force &&
+      this.lastKnownMetadataSignature.get(fileId) === signature &&
+      !this.unsyncedMetadataFiles.has(fileId)
+    ) {
+      return;
+    }
+    this.lastKnownMetadataSignature.set(fileId, signature);
+    const existing = this.metadataWriteQueue.get(fileId);
+    if (existing) {
+      clearTimeout(existing.timer);
+    }
+    // Debounce per file: bulk tagging coalesces into one write per file,
+    // and the sync chain executes writes one at a time (single ExifTool).
+    const timer = setTimeout(() => {
+      void this.enqueueMetadataSync(() => this.executeMetadataWrite(fileId));
+    }, 700);
+    this.metadataWriteQueue.set(fileId, { absolutePath, snapshot, timer });
+  }
+
+  private async executeMetadataWrite(fileId: ID): Promise<void> {
+    const entry = this.metadataWriteQueue.get(fileId);
+    if (!entry) {
+      return;
+    }
+    this.metadataWriteQueue.delete(fileId);
+    try {
+      await this.rootStore.exifTool.writeTags(
+        entry.absolutePath,
+        entry.snapshot.tagPaths,
+        extraPropertiesToJson(entry.snapshot.extraProperties),
+      );
+      this.unsyncedMetadataFiles.delete(fileId);
+      runInAction(() => (this.unsyncedMetadataCount = this.unsyncedMetadataFiles.size));
+      const stat = await fse.stat(entry.absolutePath).catch(() => undefined);
+      if (stat) {
+        this.lastMetadataWriteStat.set(entry.absolutePath, {
+          size: stat.size,
+          mtimeMs: stat.mtime.getTime(),
+        });
+        // Keep the DB index's size/mtime in step with our own write, so
+        // startup/watcher checks don't treat it as an external change.
+        const [dto] = await this.backend.fetchFilesByID([fileId]).catch(() => []);
+        if (
+          dto &&
+          (dto.size !== stat.size || dto.dateModifiedOS.getTime() !== stat.mtime.getTime())
+        ) {
+          await this.backend
+            .saveFiles([
+              {
+                ...dto,
+                tags: dto.tags.filter((id) => !this.rootStore.tagStore.get(id)?.isLocationTag),
+                size: stat.size,
+                dateModifiedOS: stat.mtime,
+                dateLastIndexed: new Date(),
+              },
+            ])
+            .catch((e) => console.error('Could not refresh file stat in DB', e));
+        }
+      }
+    } catch (e) {
+      // e.g. BMP/WebM cannot embed XMP. Keep DB state, mark unsynced,
+      // retry on the next change to this file. Never crash tagging.
+      console.error('Could not write tags into file metadata', entry.absolutePath, e);
+      this.unsyncedMetadataFiles.set(fileId, entry.snapshot);
+      runInAction(() => (this.unsyncedMetadataCount = this.unsyncedMetadataFiles.size));
+      const now = Date.now();
+      if (now - this.lastMetadataErrorToast > 10000) {
+        this.lastMetadataErrorToast = now;
+        AppToaster.show(
+          {
+            message:
+              'Some files could not store tags in their metadata (unsupported format?). ' +
+              'Their tags are kept in Allusion only.',
+            timeout: 6000,
+            type: 'warning',
+          },
+          'metadata-write-error',
+        );
+      }
+    }
+  }
+
+  /** Resolves tag hierarchy paths to tags, creating missing nodes by full path. */
+  private async resolveTagHierarchies(hierarchies: string[][]): Promise<ClientTag[]> {
+    const { tagStore } = this.rootStore;
+    const tags: ClientTag[] = [];
+    for (const hierarchy of hierarchies) {
+      const tag = await resolveTagPath(tagStore.root, hierarchy, (parent, name) =>
+        tagStore.create(parent, name),
+      );
+      if (!tags.includes(tag)) {
+        tags.push(tag);
+      }
+    }
+    return tags;
+  }
+
+  /** Resolves an extra-properties blob to property ids, creating definitions. */
+  private async resolveExtraProperties(
+    values: Record<string, ExtraPropertyValue>,
+  ): Promise<ExtraProperties> {
+    const { extraPropertyStore } = this.rootStore;
+    const result: ExtraProperties = {};
+    for (const [name, value] of Object.entries(values)) {
+      const type = detectExtraPropertyType(value);
+      if (!type) {
+        continue;
+      }
+      const ep =
+        extraPropertyStore.getByNameAndType(name, type) ??
+        (await extraPropertyStore.createExtraProperty(name, type));
+      result[ep.id] = value;
+    }
+    return result;
+  }
+
+  private withMetadataResolveLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.metadataResolveChain.then(fn, fn);
+    this.metadataResolveChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /**
+   * Reads embedded metadata for a not-yet-in-DB file and fills its DTO.
+   * Failures leave the DTO untagged instead of blocking the import.
+   */
+  async enrichNewFileFromMetadata(dto: FileDTO): Promise<FileDTO> {
+    if (!this.isFileMetadataSyncEnabled) {
+      return dto;
+    }
+    try {
+      const { tagHierarchies, extraPropertiesRaw } =
+        await this.rootStore.exifTool.readTagsAndExtraProperties(dto.absolutePath);
+      const blob = parseExtraPropertiesBlob(extraPropertiesRaw);
+      const { tags, extraProperties } = await this.withMetadataResolveLock(async () => ({
+        tags: await this.resolveTagHierarchies(tagHierarchies),
+        extraProperties: blob ? await this.resolveExtraProperties(blob) : {},
+      }));
+      const enriched = { ...dto, tags: tags.map((t) => t.id), extraProperties };
+      this.lastKnownMetadataSignature.set(
+        dto.id,
+        metadataSignature(this.snapshotFromDTO(enriched)),
+      );
+      return enriched;
+    } catch (e) {
+      console.error('Could not read embedded metadata for new file', dto.absolutePath, e);
+      return dto;
+    }
+  }
+
+  /**
+   * File wins: re-reads embedded metadata for an existing file and replaces
+   * its DB tags/extra properties. Returns whether anything changed.
+   * No-ops when the file already matches (suppresses our own watcher events).
+   */
+  async syncFileMetadataFromDisk(
+    dto: FileDTO,
+    diskStat?: { size: number; mtimeMs: number },
+  ): Promise<boolean> {
+    if (!this.isFileMetadataSyncEnabled) {
+      return false;
+    }
+    if (diskStat) {
+      const own = this.lastMetadataWriteStat.get(dto.absolutePath);
+      if (own && own.size === diskStat.size && own.mtimeMs === diskStat.mtimeMs) {
+        return false;
+      }
+    }
+    return this.enqueueMetadataSync(async () => {
+      // An in-flight in-app write for this file must land before we read.
+      const pending = this.metadataWriteQueue.get(dto.id);
+      if (pending) {
+        clearTimeout(pending.timer);
+        await this.executeMetadataWrite(dto.id);
+      }
+      if (this.unsyncedMetadataFiles.has(dto.id)) {
+        // The file cannot hold our tags; DB state must not be wiped by a read.
+        return false;
+      }
+      let tagHierarchies: string[][];
+      let blob: Record<string, ExtraPropertyValue> | undefined;
+      try {
+        const read = await this.rootStore.exifTool.readTagsAndExtraProperties(dto.absolutePath);
+        tagHierarchies = read.tagHierarchies;
+        blob = parseExtraPropertiesBlob(read.extraPropertiesRaw);
+      } catch (e) {
+        console.error('Could not read embedded metadata', dto.absolutePath, e);
+        return false;
+      }
+      const loaded = this.get(dto.id);
+      const current = loaded ? this.snapshotFromClientFile(loaded) : this.snapshotFromDTO(dto);
+      const desired: FileMetadataSnapshot = {
+        tagPaths: tagHierarchies,
+        // Absent blob = leave properties alone; present-but-empty = clear.
+        extraProperties: blob ?? current.extraProperties,
+      };
+      const desiredSignature = metadataSignature(desired);
+      if (desiredSignature === metadataSignature(current)) {
+        this.lastKnownMetadataSignature.set(dto.id, desiredSignature);
+        return false;
+      }
+      const desiredTags = await this.resolveTagHierarchies(desired.tagPaths);
+      const desiredExtraProperties =
+        blob !== undefined ? await this.resolveExtraProperties(blob) : dto.extraProperties;
+      const stat = await fse.stat(dto.absolutePath).catch(() => undefined);
+      const newDTO: FileDTO = {
+        ...dto,
+        // Never persist virtual location tags.
+        tags: desiredTags.filter((t) => !t.isLocationTag).map((t) => t.id),
+        extraProperties: desiredExtraProperties,
+        dateModified: new Date(),
+        ...(stat
+          ? { size: stat.size, dateModifiedOS: stat.mtime, dateLastIndexed: new Date() }
+          : {}),
+      };
+      await this.backend.saveFiles([newDTO]);
+      if (loaded) {
+        await this.withMetadataWritesSuppressed(async () => {
+          const desiredSet = new Set(desiredTags);
+          for (const tag of Array.from(loaded.tags)) {
+            if (!tag.isLocationTag && !desiredSet.has(tag)) {
+              loaded.removeTag(tag);
+            }
+          }
+          for (const tag of desiredTags) {
+            loaded.addTag(tag);
+          }
+          if (blob !== undefined) {
+            for (const ep of Array.from(loaded.extraProperties.keys())) {
+              if (!(ep.id in desiredExtraProperties)) {
+                loaded.removeExtraProperty(ep);
+              }
+            }
+            for (const [id, value] of Object.entries(desiredExtraProperties)) {
+              const ep = this.rootStore.extraPropertyStore.get(id);
+              if (ep) {
+                loaded.setExtraProperty(ep, value);
+              }
+            }
+          }
+        });
+      }
+      for (const tag of desiredTags) {
+        this.rootStore.tagStore.setFileCountDirty(tag);
+      }
+      this.setDirtyUntaggedFiles(true);
+      this.lastKnownMetadataSignature.set(dto.id, desiredSignature);
+      console.info(`${LOG_SCOPE} metadata-sync:applied-external`, {
+        path: dto.absolutePath,
+        tags: desired.tagPaths.length,
+      });
+      return true;
+    });
+  }
+
+  /**
+   * Collects DB files whose explicit tags intersect the given tag ids.
+   * Used before tag delete/merge, after which the association is gone.
+   */
+  async collectFilesWithExplicitTags(tagIds: ID[], searchTagId: ID): Promise<FileDTO[]> {
+    const criteria: ConditionGroupDTO<FileDTO> = {
+      conjunction: 'and',
+      children: [
+        new ClientTagSearchCriteria(
+          undefined,
+          'tags',
+          searchTagId,
+          'containsRecursively',
+        ).toCondition(this.rootStore) as ConditionGroupDTO<FileDTO>['children'][number],
+      ],
+    };
+    const wanted = new Set(tagIds);
+    const result: FileDTO[] = [];
+    await batchReducer(
+      makeFileBatchFetcher(this.backend, 1000, criteria),
+      async (batch) => {
+        for (const dto of batch) {
+          if (dto.tags.some((id) => wanted.has(id))) {
+            result.push(dto);
+          }
+        }
+        return undefined;
+      },
+      undefined,
+    );
+    return result;
+  }
+
+  /** Collects DB files that have a value for the given extra property. */
+  async collectFilesWithExtraProperty(extraPropertyId: ID): Promise<FileDTO[]> {
+    const criteria: ConditionGroupDTO<FileDTO> = {
+      conjunction: 'and',
+      children: [
+        new ClientExtraPropertySearchCriteria(
+          undefined,
+          'extraProperties',
+          [extraPropertyId, 0],
+          'existsInFile',
+        ).toCondition() as ConditionGroupDTO<FileDTO>['children'][number],
+      ],
+    };
+    const result: FileDTO[] = [];
+    await batchReducer(
+      makeFileBatchFetcher(this.backend, 1000, criteria),
+      async (batch) => {
+        result.push(...batch);
+        return undefined;
+      },
+      undefined,
+    );
+    return result;
+  }
+
+  /**
+   * Queues metadata rewrites for files after a tag rename/move (paths are
+   * recomputed from current tag names) or for pre-collected DTOs with a
+   * snapshot transform (delete/merge/extra-property changes).
+   */
+  queueMetadataRewrites(
+    dtos: FileDTO[],
+    transform?: (dto: FileDTO, snapshot: FileMetadataSnapshot) => FileMetadataSnapshot,
+  ): void {
+    if (!this.isFileMetadataSyncEnabled) {
+      return;
+    }
+    for (const dto of dtos) {
+      const snapshot = this.snapshotFromDTO(dto);
+      this.queueMetadataSnapshot(
+        dto.id,
+        dto.absolutePath,
+        transform ? transform(dto, snapshot) : snapshot,
+        true,
+      );
+    }
+  }
+
+  /** After a tag rename/move: rewrite every file explicitly tagged in its subtree. */
+  async rewriteMetadataForTagSubtree(tag: ClientTag): Promise<void> {
+    if (!this.isFileMetadataSyncEnabled || tag.isLocationTag) {
+      return;
+    }
+    try {
+      const subtreeIds = Array.from(tag.getSubTree(), (t) => t.id);
+      const dtos = await this.collectFilesWithExplicitTags(subtreeIds, tag.id);
+      this.queueMetadataRewrites(dtos);
+    } catch (e) {
+      console.error('Could not queue metadata rewrites for tag', tag.name, e);
+    }
   }
 
   @action.bound async readTagsFromSelectedFiles(): Promise<void> {
@@ -213,58 +686,24 @@ class FileStore {
         }
         showProgressToaster();
         const file = files[i];
-        const absolutePath = file.absolutePath;
         try {
-          const tagsNameHierarchies = await this.rootStore.exifTool.readTags(absolutePath);
-          // Now that we know the tag names in file metadata, add them to the files in Allusion
-          // Main idea: Find matching tag with same name, otherwise, insert new
-          //   for now, just match by the name at the bottom of the hierarchy
-          const { tagStore } = this.rootStore;
-          for (const tagHierarchy of tagsNameHierarchies) {
-            const match = tagStore.findByNameOrAlias(tagHierarchy[tagHierarchy.length - 1]);
-            if (match) {
-              // If there is a match to the leaf tag, just add it to the file
-              file.addTag(match);
-            } else {
-              // If there is no direct match to the leaf, insert it in the tag hierarchy: first check if any of its parents exist
-              let curTag = tagStore.root;
-              for (const nodeName of tagHierarchy) {
-                const nodeMatch = tagStore.findByNameOrAlias(nodeName);
-                if (nodeMatch) {
-                  curTag = nodeMatch;
-                } else {
-                  curTag = await tagStore.create(curTag, nodeName);
-                }
+          const { tagHierarchies, extraPropertiesRaw } =
+            await this.rootStore.exifTool.readTagsAndExtraProperties(file.absolutePath);
+          // Hierarchy-correct matching: Animals|Cat and Vehicles|Cat stay distinct.
+          const tags = await this.resolveTagHierarchies(tagHierarchies);
+          const blob = parseExtraPropertiesBlob(extraPropertiesRaw);
+          const extraProperties = blob ? await this.resolveExtraProperties(blob) : {};
+          await this.withMetadataWritesSuppressed(async () => {
+            file.addTags(tags);
+            for (const [id, value] of Object.entries(extraProperties)) {
+              const ep = this.rootStore.extraPropertyStore.get(id);
+              if (ep) {
+                file.setExtraProperty(ep, value);
               }
-              file.addTag(curTag);
             }
-          }
+          });
         } catch (e) {
-          console.error('Could not import tags for', absolutePath, e);
-        }
-        try {
-          const xmpExtraProperties = await this.rootStore.exifTool.readExtraProperties(
-            absolutePath,
-          );
-          if (!xmpExtraProperties) {
-            continue;
-          }
-          const parsedProps = JSON.parse(xmpExtraProperties);
-          const { extraPropertyStore } = this.rootStore;
-          for (const [name, value] of Object.entries(parsedProps)) {
-            const detectedType = detectExtraPropertyType(value);
-            if (!detectedType) {
-              console.warn(`Type not supported for extraProperty "${name}":`, typeof value);
-              continue;
-            }
-            let match = extraPropertyStore.getByNameAndType(name, detectedType);
-            if (!match) {
-              match = await extraPropertyStore.createExtraProperty(name, detectedType);
-            }
-            file.setExtraProperty(match, value as ExtraPropertyValue);
-          }
-        } catch (e) {
-          console.error('Could not import extraProperties for', absolutePath, e);
+          console.error('Could not import tags for', file.absolutePath, e);
         }
         count++;
       }
@@ -338,34 +777,31 @@ class FileStore {
       );
     };
     const processBatch = async (files: ClientFile[]) => {
-      const fileTagsProps = runInAction(() =>
-        files.map((f) => {
-          const extraProps: Record<string, ExtraPropertyValue> = {};
-          for (const [ep, value] of f.extraProperties) {
-            extraProps[ep.name] = value;
-          }
-          return {
-            absolutePath: f.absolutePath,
-            tagHierarchy: Array.from(
-              f.tags,
-              action((t) => t.cleanPath),
-            ),
-            // Empty string means "no extra properties": writeTags can then skip files that
-            // have neither tags nor extra properties, and clear the XMP tag when tags exist.
-            extraPropsValues: Object.keys(extraProps).length ? JSON.stringify(extraProps) : '',
-          };
-        }),
+      const fileSnapshots = runInAction(() =>
+        files.map((f) => ({
+          id: f.id,
+          absolutePath: f.absolutePath,
+          // Explicit tags only: location/implied tags are never written.
+          snapshot: this.snapshotFromClientFile(f),
+        })),
       );
-      for (let i = 0; i < fileTagsProps.length; i++) {
+      for (let i = 0; i < fileSnapshots.length; i++) {
         if (cancelled()) {
           break;
         }
         showProgressToaster();
-        const { absolutePath, tagHierarchy, extraPropsValues } = fileTagsProps[i];
+        const { id, absolutePath, snapshot } = fileSnapshots[i];
         try {
-          await this.rootStore.exifTool.writeTags(absolutePath, tagHierarchy, extraPropsValues);
+          await this.rootStore.exifTool.writeTags(
+            absolutePath,
+            snapshot.tagPaths,
+            extraPropertiesToJson(snapshot.extraProperties),
+          );
+          this.lastKnownMetadataSignature.set(id, metadataSignature(snapshot));
+          this.unsyncedMetadataFiles.delete(id);
+          runInAction(() => (this.unsyncedMetadataCount = this.unsyncedMetadataFiles.size));
         } catch (e) {
-          console.error('Could not write tags to', absolutePath, tagHierarchy, e);
+          console.error('Could not write tags to', absolutePath, snapshot.tagPaths, e);
         }
         count++;
       }
@@ -2035,6 +2471,34 @@ class FileStore {
     return result;
   }
 
+  /** Queues file-metadata writes for a bulk filtered tag add/remove. */
+  private async queueFilteredMetadataWrites(
+    tags: ClientTag[],
+    mode: 'add' | 'remove',
+  ): Promise<void> {
+    if (!this.isFileMetadataSyncEnabled) {
+      return;
+    }
+    const criterias = this.rootStore.uiStore.searchRootGroup.toCondition(this.rootStore);
+    const explicitTags = tags.filter((t) => !t.isLocationTag);
+    const removedPaths = new Set(explicitTags.map((t) => JSON.stringify(t.cleanPath)));
+    await batchReducer(
+      makeFileBatchFetcher(this.backend, 1000, criterias),
+      async (batch) => {
+        for (const dto of batch) {
+          const snapshot = this.snapshotFromDTO(dto);
+          snapshot.tagPaths =
+            mode === 'add'
+              ? [...snapshot.tagPaths, ...explicitTags.map((t) => t.cleanPath)]
+              : snapshot.tagPaths.filter((path) => !removedPaths.has(JSON.stringify(path)));
+          this.queueMetadataSnapshot(dto.id, dto.absolutePath, snapshot);
+        }
+        return undefined;
+      },
+      undefined,
+    );
+  }
+
   /** Adds specified tags to files matching current filters. */
   @action async addTagsToFilteredFiles(tags: ClientTag[]): Promise<void> {
     const tagIds = tags.map((t) => {
@@ -2045,6 +2509,7 @@ class FileStore {
       filteredCount: this.numFilteredFiles,
       tagIds,
     });
+    await this.queueFilteredMetadataWrites(tags, 'add');
     await this.handleSavingToFilteredFiles(
       async (c) => await this.backend.addTagsToFiles(tagIds, c),
     );
@@ -2060,6 +2525,7 @@ class FileStore {
       filteredCount: this.numFilteredFiles,
       tagIds,
     });
+    await this.queueFilteredMetadataWrites(tags, 'remove');
     await this.handleSavingToFilteredFiles(
       async (c) => await this.backend.removeTagsFromFiles(tagIds, c),
     );

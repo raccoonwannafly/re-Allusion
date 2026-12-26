@@ -36,6 +36,31 @@ class ExtraPropertyStore {
     makeObservable(this);
   }
 
+  private extraPropertyRewriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** File-as-truth: after a rename, the JSON key in affected files is stale. */
+  scheduleExtraPropertyMetadataRewrite(extraProperty: ClientExtraProperty): void {
+    if (!this.rootStore.fileStore?.isFileMetadataSyncEnabled) {
+      return;
+    }
+    const existing = this.extraPropertyRewriteTimers.get(extraProperty.id);
+    if (existing) {
+      clearTimeout(existing);
+    }
+    this.extraPropertyRewriteTimers.set(
+      extraProperty.id,
+      setTimeout(() => {
+        this.extraPropertyRewriteTimers.delete(extraProperty.id);
+        void (async () => {
+          const dtos = await this.rootStore.fileStore.collectFilesWithExtraProperty(
+            extraProperty.id,
+          );
+          this.rootStore.fileStore.queueMetadataRewrites(dtos);
+        })().catch((e) => console.error('Could not queue extra-property rewrites', e));
+      }, 1000),
+    );
+  }
+
   async init(): Promise<void> {
     try {
       const fetchedExtraProperties = await this.backend.fetchExtraProperties();
@@ -98,11 +123,17 @@ class ExtraPropertyStore {
   }
 
   @action.bound async deleteExtraProperty(extraProperty: ClientExtraProperty): Promise<void> {
+    const { fileStore } = this.rootStore;
+    const affectedFiles = fileStore.isFileMetadataSyncEnabled
+      ? await fileStore.collectFilesWithExtraProperty(extraProperty.id)
+      : [];
     this.extraPropertiesMap.delete(extraProperty.id);
     this.rootStore.uiStore.removeTaggingServiceExtraProperty(extraProperty.id);
     extraProperty.dispose();
     await this.backend.removeExtraProperties([extraProperty.id]);
-    this.rootStore.fileStore.refetch();
+    // Snapshots recomputed now exclude the deleted property, clearing it in files.
+    fileStore.queueMetadataRewrites(affectedFiles);
+    fileStore.refetch();
   }
 
   /** Resolves the currently selected ids to the definitions offered to the tagging service. */

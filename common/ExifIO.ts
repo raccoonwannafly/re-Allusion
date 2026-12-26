@@ -47,6 +47,7 @@ import { action, makeObservable, observable, runInAction } from 'mobx';
 import exiftool from 'node-exiftool';
 import { IS_WIN } from './process';
 import { getExtraResourcePath } from './fs';
+import { normalizeTagPaths } from './fileMetadataSync';
 // Namespace imports keep these Node builtins working under both webpack and CommonJS (Jest)
 import * as os from 'os';
 import * as path from 'path';
@@ -71,6 +72,16 @@ const defaultWriteArgs = [
 
 class ExifIO {
   @observable hierarchicalSeparator: string;
+
+  /**
+   * When true, the media file itself is the source of truth for tags and
+   * extra properties: edits in the app are written into the file, and
+   * external edits to the file are read back into the app. The database
+   * is only a cache/index. Defaults to on in this build.
+   */
+  @observable isFileSourceOfTruth: boolean =
+    typeof localStorage === 'undefined' ||
+    localStorage.getItem('file-is-source-of-truth') !== 'false';
 
   private isOpening = false;
 
@@ -121,6 +132,11 @@ class ExifIO {
     localStorage.setItem('hierarchical-separator', val);
   }
 
+  @action.bound setFileSourceOfTruth(val: boolean): void {
+    this.isFileSourceOfTruth = val;
+    localStorage.setItem('file-is-source-of-truth', String(val));
+  }
+
   // ------------------
 
   /** Merges the HierarchicalSubject, Subject and Keywords into one list of tags, removing any duplicates */
@@ -133,9 +149,15 @@ class ExifIO {
     const keywords = parseExifFieldAsString(entry.Keywords);
 
     // these toString() methods are here because they are automatically parsed to numbers if they could be numbers :/
-    const splitHierarchy = tagHierarchy.map((h) => h.toString().split(separator));
+    const splitHierarchy = normalizeTagPaths(
+      tagHierarchy.map((h) => h.toString().split(separator)),
+    );
     const allPlainTags = Array.from(
-      new Set([...subject.map((s) => s.toString()), ...keywords.map((s) => s.toString())]),
+      new Set(
+        [...subject.map((s) => s.toString()), ...keywords.map((s) => s.toString())]
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0),
+      ),
     );
 
     // Filter out duplicates of tagHierarchy and the other plain tags:
@@ -163,6 +185,33 @@ class ExifIO {
       entry,
       runInAction(() => this.hierarchicalSeparator),
     );
+  }
+
+  /**
+   * Reads tag hierarchies and the raw ExtraProperties blob in one ExifTool
+   * call. extraPropertiesRaw is undefined when the field is absent.
+   */
+  async readTagsAndExtraProperties(
+    filepath: string,
+  ): Promise<{ tagHierarchies: string[][]; extraPropertiesRaw: string | undefined }> {
+    const metadata = await ep.readMetadata(filepath, [
+      'HierarchicalSubject',
+      'Subject',
+      'Keywords',
+      'XMP-xmp:ExtraProperties',
+      ...this.extraArgs,
+    ]);
+    if (metadata.error || !metadata.data?.[0]) {
+      throw new Error(metadata.error || 'No metadata entry');
+    }
+    const entry = metadata.data[0];
+    return {
+      tagHierarchies: ExifIO.convertMetadataToHierarchy(
+        entry,
+        runInAction(() => this.hierarchicalSeparator),
+      ),
+      extraPropertiesRaw: entry.ExtraProperties ?? undefined,
+    };
   }
 
   async readExtraProperties(filepath: string): Promise<string | undefined> {
@@ -280,15 +329,16 @@ class ExifIO {
     // Can add and remove simultaneously with `exiftool -keywords+="add this" -keywords-="remove this"`
     // Multiple at once with `-sep ", " -keywords="one, two, three"`
 
-    // Extra properties may be exported for files without tags, so don't bail out just because
-    // the tag hierarchy is empty.
-    if (!tagNameHierarchy.length && !extraPropertiesJson) {
-      return;
-    }
+    // Note: an empty tag list / empty extra-properties JSON is meaningful:
+    // it clears the fields in the file (e.g. removing a file's last tag).
+    // node-exiftool encodes an empty array as no argument at all, which
+    // would leave the old values in place, so empty fields are written
+    // as '' below, which ExifTool treats as "delete this field".
+    const hierarchies = normalizeTagPaths(tagNameHierarchy);
+    // Leaf names only, de-duplicated (Animals|Cat + Vehicles|Cat -> one 'Cat')
+    const subject = Array.from(new Set(hierarchies.map((entry) => entry[entry.length - 1])));
 
-    const subject = tagNameHierarchy.map((entry) => entry[entry.length - 1]);
-
-    console.debug('Writing', tagNameHierarchy.join(', '), 'to', filepath);
+    console.debug('Writing', hierarchies.join(', '), 'to', filepath);
     console.debug('Writing extra properties', extraPropertiesJson, 'to', filepath);
 
     // 'charset exif=utf8' allows saving emojis/accents in metadata text (e.g. Markdown values)
@@ -297,11 +347,12 @@ class ExifIO {
     await this.writeMetadataWithSafeValues(
       filepath,
       {
-        HierarchicalSubject: tagNameHierarchy.map((hierarchy) =>
-          hierarchy.join(this.hierarchicalSeparator),
-        ),
-        Subject: subject,
-        Keywords: subject,
+        HierarchicalSubject:
+          hierarchies.length > 0
+            ? hierarchies.map((hierarchy) => hierarchy.join(this.hierarchicalSeparator))
+            : '',
+        Subject: subject.length > 0 ? subject : '',
+        Keywords: subject.length > 0 ? subject : '',
         // History: {},
         'XMP-xmp:ExtraProperties': extraPropertiesJson,
       },

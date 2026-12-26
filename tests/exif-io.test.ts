@@ -89,12 +89,49 @@ describe('ExifIO safe metadata writes', () => {
     expect(writeMetadata.mock.calls[0][1]['XMP-xmp:ExtraProperties']).toBe('{"Rating":5}');
   });
 
-  it('skips files with neither tags nor extra properties', async () => {
+  it('clears all fields when tags and extra properties are empty', async () => {
+    // Removing a file's last tag must clear the embedded fields; an empty
+    // array would encode to no ExifTool argument and leave stale values.
     const exifIO = new ExifIO();
 
     await exifIO.writeTags('/tmp/photo.jpg', [], '');
 
-    expect(writeMetadata).not.toHaveBeenCalled();
+    expect(writeMetadata).toHaveBeenCalledTimes(1);
+    const data = writeMetadata.mock.calls[0][1];
+    expect(data['HierarchicalSubject']).toBe('');
+    expect(data['Subject']).toBe('');
+    expect(data['Keywords']).toBe('');
+    expect(data['XMP-xmp:ExtraProperties']).toBe('');
+  });
+
+  it('de-duplicates leaf names in Subject/Keywords across branches', async () => {
+    const exifIO = new ExifIO();
+
+    await exifIO.writeTags(
+      '/tmp/photo.jpg',
+      [
+        ['Animals', 'Cat'],
+        ['Vehicles', 'Cat'],
+      ],
+      '',
+    );
+
+    const data = writeMetadata.mock.calls[0][1];
+    expect(data['HierarchicalSubject']).toEqual(['Animals|Cat', 'Vehicles|Cat']);
+    expect(data['Subject']).toEqual(['Cat']);
+    expect(data['Keywords']).toEqual(['Cat']);
+  });
+
+  it('parses hierarchies with trimming, de-duplication and plain-tag filtering', () => {
+    const hierarchies = ExifIO.convertMetadataToHierarchy(
+      {
+        HierarchicalSubject: [' Animals | Cat ', 'Animals|Cat', 'Vehicles|Cat'],
+        Subject: ['Cat', 'Night'],
+        Keywords: 'Night',
+      } as any,
+      '|',
+    );
+    expect(hierarchies).toEqual([['Animals', 'Cat'], ['Vehicles', 'Cat'], ['Night']]);
   });
 
   it('keeps the safe-write behaviour for arbitrary metadata written by writeData', async () => {

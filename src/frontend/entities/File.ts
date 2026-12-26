@@ -104,6 +104,7 @@ export class ClientFile {
 
     this.tags = observable(this.store.getTags(fileProps.tags));
     this.extraProperties = observable(this.store.getExtraProperties(fileProps.extraProperties));
+    this.store.seedFileMetadataSignature(this);
 
     // observe all changes to observable fields
     this.saveHandler = reaction(
@@ -186,6 +187,7 @@ export class ClientFile {
       if (this.tags.size === 1 && !this.isBroken) {
         this.store.decrementNumUntaggedFiles();
       }
+      this.store.queueFileMetadataWrite(this);
     }
   }
 
@@ -203,6 +205,9 @@ export class ClientFile {
     if (wasEmpty && this.tags.size > 0 && !this.isBroken) {
       this.store.decrementNumUntaggedFiles();
     }
+    if (this.tags.size > 0) {
+      this.store.queueFileMetadataWrite(this);
+    }
   }
 
   @action.bound setExtraProperty(
@@ -212,6 +217,7 @@ export class ClientFile {
     const finalValue =
       value !== undefined ? value : getExtraPropertyDefaultValue(extraProperty.type);
     this.extraProperties.set(extraProperty, finalValue);
+    this.store.queueFileMetadataWrite(this);
   }
 
   @action.bound removeTag(tag: ClientTag): void {
@@ -223,11 +229,14 @@ export class ClientFile {
       if (this.tags.size === 0) {
         this.store.incrementNumUntaggedFiles();
       }
+      this.store.queueFileMetadataWrite(this);
     }
   }
 
   @action.bound removeExtraProperty(extraProperty: ClientExtraProperty): void {
-    this.extraProperties.delete(extraProperty);
+    if (this.extraProperties.delete(extraProperty)) {
+      this.store.queueFileMetadataWrite(this);
+    }
   }
 
   @action.bound clearTags(): void {
@@ -235,6 +244,7 @@ export class ClientFile {
       this.store.incrementNumUntaggedFiles();
       this.tags.forEach((tag) => tag.decrementFileCount());
       this.tags.clear();
+      this.store.queueFileMetadataWrite(this);
     }
   }
 
